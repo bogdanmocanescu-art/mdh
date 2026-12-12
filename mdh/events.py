@@ -5,6 +5,8 @@
   ("model", name)              model the CLI reports
   ("text", chunk)              assistant text as it arrives
   ("tool", name, input, id)    a tool call (shown as a one-liner)
+  ("tool_done", id, ok, output)  a tool call finished (output may be '')
+  ("thinking",)                the model is reasoning (status line only)
   ("hook", name)               a hook the CLI ran (mdh only expects its own PreToolUse hook)
   ("hook_result", name, outcome, exit_code, stderr)   how it ended (claude only)
   ("warning", message)
@@ -15,6 +17,14 @@ import json
 import re
 
 PATCH_FILE_RE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
+
+
+def _result_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(str(c.get("text") or "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+    return ""
 
 
 def summarize(name, inp):
@@ -86,6 +96,9 @@ class ClaudeParser:
             et = e.get("type")
             if et == "message_start":
                 self._cur_msg = (e.get("message") or {}).get("id")
+            elif et == "content_block_start" and (e.get("content_block") or {}).get("type") in ("thinking",
+                                                                                              "redacted_thinking"):
+                out.append(("thinking",))
             elif et == "content_block_start" and (e.get("content_block") or {}).get("type") == "text":
                 sep = self._sep()
                 self.text_parts.append(sep)
@@ -111,6 +124,11 @@ class ClaudeParser:
                     sep = self._sep()
                     self.text_parts.append(sep + (block.get("text") or ""))
                     out.append(("text", sep + (block.get("text") or "")))
+        elif t == "user":
+            for block in (ev.get("message") or {}).get("content") or []:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    out.append(("tool_done", block.get("tool_use_id"), not block.get("is_error"),
+                                _result_text(block.get("content"))))
         elif t == "rate_limit_event":
             info = ev.get("rate_limit_info") or {}
             if info.get("status") not in (None, "allowed", "allowed_warning"):
@@ -160,6 +178,12 @@ class CodexParser:
                 sep = "\n\n" if self.text_parts else ""
                 self.text_parts.append(sep + (it.get("text") or ""))
                 out.append(("text", sep + (it.get("text") or "")))
+            elif it_type == "reasoning" and t == "item.started":
+                out.append(("thinking",))
+            elif it_type == "command_execution" and t == "item.completed" and iid in self._seen_items:
+                code = it.get("exit_code")
+                out.append(("tool_done", iid, code in (0, None) and it.get("status") != "failed",
+                            str(it.get("aggregated_output") or "")))
             elif it_type == "command_execution" and iid not in self._seen_items:
                 self._seen_items.add(iid)
                 inp = {"command": it.get("command") or ""}
@@ -170,6 +194,8 @@ class CodexParser:
                 inp = {"changes": it.get("changes") or []}
                 self.tools.append(("file_change", inp))
                 out.append(("tool", "file_change", inp, iid))
+            elif it_type == "mcp_tool_call" and t == "item.completed" and iid in self._seen_items:
+                out.append(("tool_done", iid, it.get("status") != "failed", ""))
             elif it_type == "mcp_tool_call" and iid not in self._seen_items:
                 self._seen_items.add(iid)
                 name = f"mcp:{it.get('server', '?')}.{it.get('tool', '?')}"

@@ -15,7 +15,7 @@ import uuid
 from rich.console import Console
 from rich.table import Table
 
-from . import changes, chatstore, commands, db, engines, guard, handoff, route, usage
+from . import changes, chatstore, commands, db, engines, guard, handoff, render, route, usage
 from .engines import Cancelled, TurnError
 
 HISTORY = os.path.join(db.DATA, "chat_history")
@@ -30,6 +30,8 @@ class Chat:
         self.cfg = cfg
         self.con = console
         self.out = out or sys.stdout
+        self.md = render.MarkdownStream(console)
+        self.act = render.Activity(console)
         self.last_after = chatstore.load_snapshot(state["id"])
         self.cache = changes.ContentCache()   # dir mode: earlier copies of files seen changing
         self.learned_model = {"claude": "", "codex": ""}
@@ -150,6 +152,8 @@ class Chat:
     def header(self, p, turn):
         if not turn["header_done"]:
             turn["header_done"] = True
+            self.act.set(label=p, detail="working")
+            self.con.print()
             self.con.rule(f"{p} · {self.model_label(p)} · {self.state['mode']} · {turn['reason']}",
                           style="dim", align="left")
 
@@ -175,18 +179,23 @@ class Chat:
             return
         self.header(p, turn)
         if kind == "text":
-            self.out.write(ev[1])
-            self.out.flush()
-            turn["at_bol"] = ev[1].endswith("\n")
+            self.md.feed(ev[1])
+            self.act.set(detail="writing")
             turn["wrote"] = True
         elif kind == "tool":
             self.end_line(turn)
             name, inp = ev[1], ev[2]
             from .events import summarize
-            self.dim("· " + summarize(name, inp))
+            self.con.print(render.tool_line(summarize(name, inp)), highlight=False)
+            self.act.set(detail="running " + summarize(name, inp)[:60])
             turn["tools"].append({"provider": p, "tool": name, "summary": summarize(name, inp),
                                   "id": ev[3] if len(ev) > 3 else None})
             self._tool_hint(name, inp, turn, p, ev[3] if len(ev) > 3 else None)
+        elif kind == "tool_done":
+            self.con.print(render.result_line(ev[2], ev[3], render.width()), highlight=False)
+            self.act.set(detail="working")
+        elif kind == "thinking":
+            self.act.set(detail="thinking")
         elif kind == "guard":
             e = ev[1]
             turn["checks"].append(e)
@@ -224,10 +233,7 @@ class Chat:
                         (None, None, tool_id))
 
     def end_line(self, turn):
-        if turn.get("wrote") and not turn.get("at_bol"):
-            self.out.write("\n")
-            self.out.flush()
-            turn["at_bol"] = True
+        self.md.flush()
 
     # ---- a whole turn, with fallback ---------------------------------------------
     def new_turn(self, reason):
@@ -238,6 +244,14 @@ class Chat:
 
     def run_turn(self, message, first=None, reason="", save=True, kind="chat"):
         """Returns the answer text ('' on failure)."""
+        self.act.start("routing" if first is None else first)
+        try:
+            return self._run_turn(message, first, reason, save, kind)
+        finally:
+            self.md.flush()
+            self.act.stop()
+
+    def _run_turn(self, message, first=None, reason="", save=True, kind="chat"):
         before = self.snap() if save else None
         external = [p for p, _ in changes.changed_paths(self.last_after, before)] if save and self.last_after else []
         if first is None:
@@ -806,6 +820,7 @@ def main(argv=None):
             continue
         if not line.strip():
             continue
+        render.show_user(con, f"{tag} › ", line, sys.stdin.isatty() and sys.stdout.isatty())
         try:
             if chat.handle(line) is False:
                 break
