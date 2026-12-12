@@ -129,9 +129,11 @@ svg.spark{width:100%;height:60px;display:block}
     </div>
     <div class="card"><h2>Settings</h2>
       <div class="kv">
-        <div>Roots</div><div><input id="c-roots" style="width:100%"></div>
-        <div>Extensions</div><div><input id="c-ext" style="width:100%"></div>
-        <div>Skip paths</div><div><input id="c-skip" style="width:100%"></div>
+        <div>Roots</div><div><input id="c-roots" style="width:100%" readonly></div>
+        <div>Extensions</div><div><input id="c-ext" style="width:100%" readonly></div>
+        <div>Skip paths</div><div><input id="c-skip" style="width:100%" readonly></div>
+        <div></div><div class="small">Roots, extensions and skip paths decide which files the app may read and edit, so
+          they are changed only by editing <code>data/config.json</code> in the MDH folder (then run a scan).</div>
         <div>Rescan every</div><div><input id="c-rescan" type="number" min="0" style="width:90px"> min (0 = manual)</div>
         <div>Provider order</div><div><input id="c-order" style="width:100%"></div>
         <div>Parallel calls</div><div><input id="c-workers" type="number" min="1" max="4" style="width:90px"></div>
@@ -348,7 +350,7 @@ async function loadIndex(){const s=await api("/api/stats"),c=await api("/api/con
   clearTimeout(idxTimer);if(s.running)idxTimer=setTimeout(()=>{if($("#t-index").classList.contains("on"))loadIndex()},2000);}
 $("#i-start").onclick=()=>api("/api/scan/start",{}).then(loadIndex);$("#i-stop").onclick=()=>api("/api/scan/stop",{}).then(()=>setTimeout(loadIndex,800));
 const list=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
-$("#c-save").onclick=async()=>{try{await api("/api/config",{roots:list($("#c-roots").value),extensions:list($("#c-ext").value),exclude_paths:list($("#c-skip").value),rescan_minutes:+$("#c-rescan").value,providers_order:list($("#c-order").value),workers:Math.max(1,Math.min(4,+$("#c-workers").value)),max_files_per_run:+$("#c-maxrun").value,provider_timeout_s:+$("#c-timeout").value});msg("#c-msg","Saved")}catch(e){msg("#c-msg",e.message,1)}};
+$("#c-save").onclick=async()=>{try{await api("/api/config",{rescan_minutes:+$("#c-rescan").value,providers_order:list($("#c-order").value),workers:Math.max(1,Math.min(4,+$("#c-workers").value)),max_files_per_run:+$("#c-maxrun").value,provider_timeout_s:+$("#c-timeout").value});msg("#c-msg","Saved")}catch(e){msg("#c-msg",e.message,1)}};
 
 loadUsage();setInterval(loadUsage,60000);
 </script>

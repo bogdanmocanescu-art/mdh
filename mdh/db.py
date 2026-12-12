@@ -116,7 +116,10 @@ SEED_SCENARIOS = [
 
 
 # Settings that decide which programs run: editable in config.json by hand only, never over the web API.
-LOCAL_ONLY_KEYS = ("claude_bin", "codex_bin")
+# Also the index scope: what is indexed is what the web app may read and write, so widening it over the API
+# (say to ~/.bashrc) would turn "edit an indexed file" into running code.
+LOCAL_ONLY_KEYS = ("claude_bin", "codex_bin", "roots", "extensions", "exclude_paths", "chat_default_mode",
+                   "chat_claude_mcp")
 
 
 def ensure_data():

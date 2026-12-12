@@ -39,24 +39,88 @@ def call(url, path, body=None, token=None, host=None):
 def test_page_has_no_token_and_login_code_works_once(srv):
     code, page = call(srv, "/", host="localhost")
     assert code == 200 and server.TOKEN not in page and "__MDH_TOKEN__" not in page
-    c = webopen.new_code()
+    c, redirect = webopen.new_code()
+    assert c in open(redirect).read() and oct(os.stat(redirect).st_mode & 0o777) == "0o600"
+    assert c not in redirect                                  # the path handed to the browser holds no secret
     st, body = call(srv, "/api/login", {"code": c}, host="localhost")
-    assert st == 200 and json.loads(body)["token"] == server.TOKEN
+    tok = json.loads(body)["token"]
+    assert st == 200 and tok != server.TOKEN                  # a session token, not the long-lived one
+    assert not os.path.exists(redirect)                       # deleted once used
     assert call(srv, "/api/login", {"code": c}, host="localhost")[0] == 401
-    assert call(srv, "/api/login", {"code": "guess"}, host="localhost")[0] == 401
+    assert call(srv, "/api/stats", token=tok, host="localhost")[0] == 200
+    assert call(srv, "/api/stats", token=server.TOKEN, host="localhost")[0] == 200   # local programs still work
+
+
+def test_each_login_gets_its_own_token_and_old_ones_expire(srv, monkeypatch):
+    toks = []
+    for _ in range(server.MAX_SESSIONS + 1):
+        c, _ = webopen.new_code()
+        toks.append(json.loads(call(srv, "/api/login", {"code": c})[1])["token"])
+    assert len(set(toks)) == len(toks)
+    assert call(srv, "/api/stats", token=toks[0])[0] == 401        # pushed out by newer logins
+    assert call(srv, "/api/stats", token=toks[-1])[0] == 200
+    monkeypatch.setattr(server.time, "time", lambda: 10 ** 12)    # far future: every session expired
+    assert not server.token_ok(toks[-1]) and server.token_ok(server.TOKEN)
+
+
+def test_wrong_guess_burns_the_code_and_claim_is_atomic(srv):
+    c, _ = webopen.new_code()
+    assert call(srv, "/api/login", {"code": "guess"})[0] == 401
+    assert call(srv, "/api/login", {"code": c})[0] == 401          # one attempt per code, right or wrong
+    c, _ = webopen.new_code()
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(webopen.take_code(c))) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(True) == 1
+
+
+def test_cross_origin_post_refused(srv):
+    c, _ = webopen.new_code()
+    req = urllib.request.Request(srv + "/api/login", data=json.dumps({"code": c}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json", "Origin": "https://evil.example"})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(req, timeout=10)
+    assert e.value.code == 403
+    assert webopen.take_code(c)                                    # the code was not burned by it
+
+
+def test_cleanup_removes_stale_pages():
+    c, page = webopen.new_code()
+    old = os.path.getmtime(page) - webopen.TTL - 5
+    os.utime(page, (old, old))
+    os.utime(webopen.LOGIN_PATH, (old, old))
+    webopen.cleanup()
+    assert not os.path.exists(page) and not os.path.exists(webopen.LOGIN_PATH)
+
+
+def test_browser_args_hold_no_code(monkeypatch):
+    seen = []
+    monkeypatch.setattr(webopen.urllib.request, "urlopen", lambda *a, **k: type("R", (), {"close": lambda s: None})())
+    monkeypatch.setattr(webopen.shutil, "which", lambda exe: "/usr/bin/" + exe if exe == "google-chrome" else None)
+    monkeypatch.setattr(webopen.subprocess, "Popen", lambda args, **k: seen.append(args))
+    webopen.main()
+    code = json.load(open(webopen.LOGIN_PATH))["code"]
+    assert seen and not any(code in a for a in seen[0]) and seen[0][1].startswith("--app=file://")
 
 
 def test_expired_code_refused(srv):
-    c = webopen.new_code()
+    c, _ = webopen.new_code()
     d = json.load(open(webopen.LOGIN_PATH))
     d["ts"] -= webopen.TTL + 1
     json.dump(d, open(webopen.LOGIN_PATH, "w"))
     assert call(srv, "/api/login", {"code": c}, host="localhost")[0] == 401
 
 
-def test_cli_binaries_cannot_be_set_over_the_api(srv):
+def test_cli_binaries_and_index_scope_cannot_be_set_over_the_api(srv):
     st, body = call(srv, "/api/config", {"claude_bin": "/bin/sh"}, token=server.TOKEN, host="localhost")
     assert st == 403 and db.load_config()["claude_bin"] == "claude"
+    for k, v in (("roots", ["/home"]), ("extensions", [".bashrc", ""]), ("exclude_paths", []),
+                 ("chat_default_mode", "full"), ("chat_claude_mcp", True)):
+        assert call(srv, "/api/config", {k: v}, token=server.TOKEN)[0] == 403, k
+    assert db.load_config()["roots"] == ["/"]
     st, _ = call(srv, "/api/config", {"claude_bin": "claude", "workers": 1}, token=server.TOKEN, host="localhost")
     assert st == 200
 
@@ -81,6 +145,23 @@ def test_checked_target_rules(tmp_path):
     for bad in (str(link), str(tmp_path / "x" / ".." / "a.md"), "a.md", str(tmp_path / "other.md")):
         with pytest.raises(PermissionError):
             runner.checked_target(con, bad)
+    # indexed but not Markdown, or under a dot-folder / a dot-file: refused even though indexed
+    rc = tmp_path / "bashrc.md.sh"
+    hidden = tmp_path / ".config" / "x.md"
+    dotfile = tmp_path / ".notes.md"
+    hidden.parent.mkdir()
+    for f in (rc, hidden, dotfile):
+        f.write_text("x")
+        db.upsert_file(con, str(f), 1, 1, "t", "x", 0)
+    con.commit()
+    for bad in (rc, hidden, dotfile):
+        with pytest.raises(PermissionError):
+            runner.checked_target(con, str(bad))
+    up = tmp_path / "Notes.MARKDOWN"
+    up.write_text("x")
+    db.upsert_file(con, str(up), 1, 1, "t", "x", 0)
+    con.commit()
+    assert runner.checked_target(con, str(up)) == str(up)
     con.close()
 
 

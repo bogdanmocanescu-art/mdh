@@ -127,7 +127,8 @@ from the tool call, or shows the start of the file.
 An MDH chat brings back both native sessions and what each model has already seen. Picking a Claude Code
 conversation makes an MDH chat that continues it as Claude's own session (`claude --resume <id>`); Codex gets
 the tail of that transcript as catch-up on its first turn. A Codex session works the same way the other round.
-MDH only reads those files; the CLI itself appends to its own session when it resumes it. Conversations an MDH
+MDH only reads those files, and only their last 4 MB; the CLI itself appends to its own session when it resumes
+it. Secrets in the imported text are masked before it is stored or handed to the other model. Conversations an MDH
 chat already uses are not listed twice.
 
 If a saved session can no longer be resumed (deleted or expired), MDH starts a new one for that model, sends it
@@ -275,19 +276,32 @@ What this covers, as tested with claude 2.1.333 and codex-cli 0.171.0:
 ## The web app
 
 Open it with `mdh web`, the app icon, or `./open.sh` (which also starts the service). It binds to 127.0.0.1
-only. Every API call needs the access token in `data/token`, and the page itself never contains it:
-`mdh web` writes a one-time login code (good for 2 minutes, used once, file mode 0600) and opens
-`http://127.0.0.1:7788/#login=<code>`. The `#` part is not sent to the server; the page trades the code for the
-token once and keeps the token in the tab's sessionStorage. Opening http://127.0.0.1:7788 directly shows "Not
-logged in".
+only, and every API call needs a token; the page itself never contains one. To log in, `mdh web`:
 
-Other limits on what the web app can do, also with the token:
+1. writes a one-time code (good for 2 minutes, one attempt) to `data/web-login`, mode 0600;
+2. writes a small redirect page, also 0600, in `data/` (a folder only you can read) and starts the browser with
+   that file's path. The code is inside the file, never in the browser's command line, so another user who
+   reads the process list (`/proc/<pid>/cmdline`) learns nothing;
+3. the page sends the code to `/api/login`. Claiming it is atomic (the code file is renamed away before it is
+   read), so it works once, and a wrong guess uses it up too. The redirect page is deleted when the code is
+   claimed; anything left over is removed after 2 minutes.
 
-- `claude_bin` and `codex_bin` (the programs MDH runs) can be changed only by editing `data/config.json`.
-- Scenarios read only files that are in the index (also when a scenario lists paths).
-- Saving a file or approving a proposed edit writes only to an indexed file: an absolute, normalised path with
-  no symlink in it, that is a regular file. The old content is backed up under `data/backups/` (mode 0600) and
-  a backup can't land outside that folder.
+Each login gets its own session token, valid 12 hours, kept in that tab's sessionStorage; only the 8 newest
+are accepted, so a token copied out of a browser does not last. Opening http://127.0.0.1:7788 directly shows
+"Not logged in". POSTs from any other web origin are refused. The long-lived token in `data/token` (0600) is
+for local programs such as the rescan timer.
+
+What the web app can't do, even when logged in:
+
+- Change the programs MDH runs (`claude_bin`, `codex_bin`), the index scope (`roots`, `extensions`,
+  `exclude_paths`) or the chat defaults (`chat_default_mode`, `chat_claude_mcp`). Those are edited only in
+  `data/config.json`; the Index tab shows them read-only and says so. (A wider index scope would make, say,
+  `~/.bashrc` an indexed file.)
+- Read a file that is not in the index (also when a scenario lists paths).
+- Write anything but an indexed Markdown file (`.md`, `.markdown`) with an absolute, normalised path, no symlink
+  and no part starting with a dot (so nothing under `~/.config`, `~/.ssh` and the like, and no dot-files),
+  that is a regular file. The old content is backed up under `data/backups/` (mode 0600) and a backup can't
+  land outside that folder.
 
 The file index covers the roots in `data/config.json` (default `/`, Markdown files only); the rescan timer
 refreshes it at 09:00 and 21:00 and catches up after the machine was off.

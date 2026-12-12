@@ -10,11 +10,14 @@ import json
 import os
 import re
 
+from .redact import redact
+
 HOME = os.path.expanduser("~")
 CLAUDE_PROJECTS = os.path.join(HOME, ".claude", "projects")
 CODEX_SESSIONS = os.path.join(HOME, ".codex", "sessions")
 MAX_LINES = 400
 MAX_CODEX_FILES = 600
+TAIL_BYTES = 4_000_000     # an import reads only the end of a transcript
 NOISE = ("<environment_context", "<user_instructions", "<command-", "<local-command", "# AGENTS.md",
          "Caveat: The messages below", "<system-reminder", "[mdh context]")
 
@@ -24,9 +27,17 @@ def claude_slug(cwd):
     return re.sub(r"[^A-Za-z0-9]", "-", cwd)
 
 
-def _lines(path, limit=MAX_LINES):
+def _lines(path, limit=MAX_LINES, tail=0):
+    """JSON objects from a JSONL file: the first `limit` lines, or with tail > 0 the lines in its last `tail`
+    bytes (the partial line the seek lands in is skipped)."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
+        with open(path, "rb") as fb:
+            if tail:
+                size = os.fstat(fb.fileno()).st_size
+                if size > tail:
+                    fb.seek(size - tail)
+                    fb.readline()
+            f = (line.decode("utf-8", "replace") for line in fb)
             for i, line in enumerate(f):
                 if limit and i >= limit:
                     return
@@ -56,10 +67,11 @@ def _real_user(text):
 
 # ---- Claude Code --------------------------------------------------------------
 
-def claude_messages(path, limit=0):
-    """[(role, text)] of a Claude Code transcript: the user's own messages and Claude's text replies."""
+def claude_messages(path, limit=0, tail=TAIL_BYTES):
+    """[(role, text)] of a Claude Code transcript: the user's own messages and Claude's text replies.
+    Reads the first `limit` lines, or (limit=0) only the last `tail` bytes."""
     out = []
-    for o in _lines(path, limit):
+    for o in _lines(path, limit, 0 if limit else tail):
         m = o.get("message") or {}
         if o.get("type") == "user" and not o.get("isMeta") and m.get("role") == "user":
             t = _text(m.get("content"))
@@ -107,12 +119,12 @@ def codex_meta(path):
     return None, None
 
 
-def codex_messages(path, limit=0):
+def codex_messages(path, limit=0, tail=TAIL_BYTES):
     """[(role, text)] of a Codex session file: from item_completed UserMessage/AgentMessage events (0.171),
-    or the older user_message / agent_message events."""
+    or the older user_message / agent_message events. Like claude_messages, limit=0 reads only the tail."""
     out, seen_new = [], False
     legacy = []
-    for o in _lines(path, limit):
+    for o in _lines(path, limit, 0 if limit else tail):
         if o.get("type") != "event_msg":
             continue
         p = o.get("payload") or {}
@@ -156,9 +168,11 @@ def list_codex(cwd, exclude=()):
 # ---- import -------------------------------------------------------------------
 
 def as_exchanges(messages, provider, keep=20):
-    """Pair a transcript's messages into mdh exchanges (user + the replies after it), newest `keep` only."""
+    """Pair a transcript's messages into mdh exchanges (user + the replies after it), newest `keep` only.
+    Secrets are masked: these turns are handed to the other vendor's model as catch-up."""
     exs, cur = [], None
     for role, text in messages:
+        text = redact(text)
         if role == "user":
             cur = {"user": text, "provider": provider, "text": "", "changes": {"files": []}, "commands": [],
                    "external": [], "imported": True, "outcome": "ok"}

@@ -245,11 +245,19 @@ class Conflict(Exception):
     pass
 
 
+WRITABLE_EXT = (".md", ".markdown")
+
+
 def checked_target(con, path):
-    """The file a web edit may write: an absolute, normalised path with no symlink in it, that is in the
-    index (not missing) and is a regular file. Raises PermissionError otherwise."""
+    """The file a web edit may write: an absolute, normalised path with no symlink in it and no part starting
+    with a dot, ending in .md or .markdown, that is in the index (not missing) and is a regular file.
+    Raises PermissionError otherwise."""
     if not isinstance(path, str) or not os.path.isabs(path) or os.path.normpath(path) != path:
         raise PermissionError("not an absolute, normalised path")
+    if not path.lower().endswith(WRITABLE_EXT):
+        raise PermissionError("only Markdown files (.md, .markdown) can be written from the web app")
+    if any(part.startswith(".") for part in path.split("/")[1:]):
+        raise PermissionError("files under a dot-folder or named with a leading dot can't be written from the web app")
     if os.path.realpath(path) != path:
         raise PermissionError("the path goes through a symlink")
     if not con.execute("SELECT 1 FROM files WHERE path=? AND missing=0", (path,)).fetchone():

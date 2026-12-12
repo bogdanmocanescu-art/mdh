@@ -37,7 +37,38 @@ def token():
         return f.read().strip()
 
 
-TOKEN = None
+TOKEN = None   # the long-lived token in data/token, for local programs (rescan.py); the page never gets it
+
+# Browser sessions: each login (one-time code from `mdh web`) gets its own token, valid SESSION_TTL seconds;
+# only the newest MAX_SESSIONS are kept, so a token copied out of a browser does not last.
+SESSION_TTL = 12 * 3600
+MAX_SESSIONS = 8
+_sessions = {}
+_sessions_lock = threading.Lock()
+
+
+def new_session():
+    tok = secrets.token_urlsafe(32)
+    with _sessions_lock:
+        now = time.time()
+        for t in [t for t, exp in _sessions.items() if exp <= now]:
+            del _sessions[t]
+        _sessions[tok] = now + SESSION_TTL
+        while len(_sessions) > MAX_SESSIONS:
+            del _sessions[min(_sessions, key=_sessions.get)]
+    return tok
+
+
+def token_ok(given):
+    if not given:
+        return False
+    ok = TOKEN is not None and secrets.compare_digest(given, TOKEN)
+    now = time.time()
+    with _sessions_lock:
+        for t, exp in _sessions.items():
+            if secrets.compare_digest(given, t) and exp > now:
+                ok = True
+    return ok
 
 
 # ---- scanning ---------------------------------------------------------------
@@ -68,6 +99,7 @@ def stop_scan():
 def scheduler():
     while True:
         time.sleep(60)
+        webopen.cleanup()   # login codes and redirect pages older than 2 minutes
         cfg = db.load_config()
         mins = int(cfg.get("rescan_minutes") or 0)
         if mins <= 0 or scan_running():
@@ -107,7 +139,12 @@ class Handler(BaseHTTPRequestHandler):
         return host in ("127.0.0.1", "localhost")
 
     def _auth(self):
-        return self._host_ok() and secrets.compare_digest(self.headers.get("X-MDH-Token", ""), TOKEN)
+        return self._host_ok() and token_ok(self.headers.get("X-MDH-Token", ""))
+
+    def _origin_ok(self):
+        """A POST from a web page must come from this app itself (an absent Origin is a local program)."""
+        o = self.headers.get("Origin")
+        return o is None or o in (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
 
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
@@ -134,13 +171,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
-        if u.path == "/api/login" and self._host_ok():
+        if not self._host_ok() or not self._origin_ok():
+            return self._send(403, {"error": "bad host or origin"})
+        if u.path == "/api/login":
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self._send(415, {"error": "json only"})
             try:
                 code = self._body().get("code")
             except ValueError:
                 code = None
             if webopen.take_code(code):
-                return self._send(200, {"token": TOKEN})
+                return self._send(200, {"token": new_session()})
             return self._send(401, {"error": "login code unknown, used or expired; run mdh web"})
         if not self._auth():
             return self._send(401, {"error": "no token"})

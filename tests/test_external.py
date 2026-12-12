@@ -102,3 +102,18 @@ def test_choices_merge_and_hide_mdh_own_sessions(homes, monkeypatch):
     assert ("claude", "c0ffee00-1111-2222-3333-444455556666") not in srcs   # now an mdh chat: listed once
     assert ("codex", "01aa-codex-thread") in srcs
     assert [g["mtime"] for g in got] == sorted([g["mtime"] for g in got], reverse=True)
+
+
+def test_import_reads_only_the_tail_and_masks_secrets(tmp_path):
+    import json
+    p = tmp_path / "big.jsonl"
+    secret = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    with open(p, "w") as f:
+        f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "OLDEST message"}}) + "\n")
+        f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "x" * 5000}]}}) + "\n")
+        f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "use token " + secret}}) + "\n")
+        f.write(json.dumps({"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "done"}]}}) + "\n")
+    msgs = external.claude_messages(str(p), tail=3000)      # lands inside the long line: skipped
+    assert [m[1] for m in msgs][0].startswith("use token") and not any("OLDEST" in m[1] for m in msgs)
+    exs = external.as_exchanges(msgs, "claude")
+    assert secret not in json.dumps(exs) and "[REDACTED]" in exs[0]["user"]
