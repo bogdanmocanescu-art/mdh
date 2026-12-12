@@ -4,8 +4,9 @@ claude: `claude -p --output-format stream-json`, first turn `--session-id <uuid>
 codex:  `codex exec --json`, first turn captures the thread id, later `codex exec resume <id>`.
 
 Neither call loads the owner's own CLI hooks: claude runs with `--setting-sources ""` (no user, project or
-local settings file, so no hooks or plugins from them) plus mdh's own `--settings` file, which holds only
-mdh's signafAIde PreToolUse hook. Codex keeps its config (no hooks there) and gets mdh's hook with `-c`.
+local settings file, so no hooks or plugins from them) plus mdh's own `--settings` file, which holds
+mdh's signafAIde PreToolUse hook and the owner's own `permissions` (nothing else) from ~/.claude/settings.json,
+since `claude -p` cannot show a permission prompt and denies anything not allowed up front. Codex keeps its config (no hooks there) and gets mdh's hook with `-c`.
 """
 import json
 import os
@@ -49,16 +50,51 @@ class Cancelled(Exception):
 
 # ---- settings / flags -------------------------------------------------------
 
-def claude_settings():
-    """mdh's own Claude settings: only the signafAIde pre-run hook. Written next to the data."""
-    s = {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [
-        {"type": "command", "command": guard.hook_command("claude"), "timeout": 30}]}]}}
+# Tools that only read or look things up: allowed in every mode, since `claude -p` cannot ask.
+READ_ONLY_TOOLS = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
+USER_SETTINGS = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude"),
+                             "settings.json")
+
+
+def owner_permissions(path=None):
+    """The owner's permissions.allow / deny / additionalDirectories from their Claude settings (nothing else)."""
+    try:
+        with open(path or USER_SETTINGS) as f:
+            perms = json.load(f).get("permissions") or {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    if not isinstance(perms, dict):
+        return {}
+    return {k: [str(x) for x in perms[k]] for k in ("allow", "deny", "additionalDirectories")
+            if isinstance(perms.get(k), list)}
+
+
+def claude_permissions(mode, path=None):
+    """read mode keeps only the read-only tools and the owner's denies; edit/full add the owner's allow list."""
+    own = owner_permissions(path)
+    allow = list(READ_ONLY_TOOLS)
+    if mode != "read":
+        allow += [r for r in own.get("allow", []) if r not in allow]
+    out = {"allow": allow}
+    if own.get("deny"):
+        out["deny"] = own["deny"]
+    if own.get("additionalDirectories"):
+        out["additionalDirectories"] = own["additionalDirectories"]
+    return out
+
+
+def claude_settings(mode="edit"):
+    """mdh's own Claude settings: the signafAIde pre-run hook plus permissions. One file per mode."""
+    s = {"permissions": claude_permissions(mode),
+         "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [
+             {"type": "command", "command": guard.hook_command("claude"), "timeout": 30}]}]}}
     os.makedirs(db.DATA, exist_ok=True)
-    tmp = SETTINGS_PATH + ".tmp"
+    path = SETTINGS_PATH.replace(".json", f"-{mode}.json")
+    tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
         json.dump(s, f, indent=2)
-    os.replace(tmp, SETTINGS_PATH)
-    return SETTINGS_PATH
+    os.replace(tmp, path)
+    return path
 
 
 def codex_hook_override():
@@ -220,7 +256,7 @@ def codex_mode_flags(mode, resume):
 def claude_cmd(cfg, session_id, started, mode, model="", effort="", mcp=False):
     cmd = [cfg.get("claude_bin", "claude"), "-p", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--include-hook-events",
-           "--setting-sources", "", "--settings", claude_settings()]
+           "--setting-sources", "", "--settings", claude_settings(mode)]
     if not mcp:
         cmd.append("--strict-mcp-config")
     cmd += ["--resume", session_id] if started else ["--session-id", session_id]
@@ -338,17 +374,26 @@ def run(provider, cmd, prompt, cwd, guard_log, on_event):
 
 
 def kill(p):
-    """Stop the child and everything it started (its own process group)."""
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
-        try:
-            os.killpg(p.pid, sig)
-        except (ProcessLookupError, PermissionError):
-            return
-        try:
-            p.wait(timeout=2)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    """Stop the child and everything it started (its own process group). A second Ctrl-C while this
+    runs is ignored, so it cannot leave the child running."""
+    try:
+        old = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    except ValueError:  # not the main thread
+        old = None
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                return
+            try:
+                p.wait(timeout=2)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+    finally:
+        if old is not None:
+            signal.signal(signal.SIGINT, old)
 
 
 class GuardTail:

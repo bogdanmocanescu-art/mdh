@@ -23,6 +23,24 @@ RUN_DIR = os.path.join(db.DATA, "run")
 NAME = "MDH (Model Dual Harness)"
 
 
+
+EXIT_WORDS = ("exit", "quit", ":q")
+EXIT_WINDOW = 2.0  # seconds between two Ctrl-C presses at the prompt that leave mdh
+
+
+def is_exit_word(line):
+    """A bare exit / quit leaves, as in Claude Code (the /exit command does too)."""
+    return line.strip().lower() in EXIT_WORDS
+
+
+PERMISSION_DENIALS = ("requested permissions to", "haven't granted it yet", "was blocked. for security",
+                      "require approval", "requires approval")
+
+
+def is_permission_denial(output):
+    o = (output or "").lower()
+    return any(k in o for k in PERMISSION_DENIALS)
+
 class Chat:
     def __init__(self, state, exchanges, cfg, console, out=None):
         self.state = state
@@ -193,6 +211,12 @@ class Chat:
             self._tool_hint(name, inp, turn, p, ev[3] if len(ev) > 3 else None)
         elif kind == "tool_done":
             self.con.print(render.result_line(ev[2], ev[3], render.width()), highlight=False)
+            if p == "claude" and not ev[2] and is_permission_denial(ev[3]) and not turn.get("perm_hint"):
+                turn["perm_hint"] = True
+                self.warn("⚠ Claude Code wanted your approval for that, but mdh cannot show its prompt, so it was "
+                          "denied (typing \"approve\" does not reach it). To allow it: add the rule to "
+                          "permissions.allow in ~/.claude/settings.json (mdh uses that list from the next message), "
+                          "or switch to /mode full.")
             self.act.set(detail="working")
         elif kind == "thinking":
             self.act.set(detail="thinking")
@@ -807,6 +831,7 @@ def main(argv=None):
     chat.save()
     con.print(f"[bold]{NAME}[/bold]  [dim]{chat.cwd} · mode {chat.state['mode']} · /help[/dim]")
     setup_readline()
+    last_ctrl_c = 0.0
     while True:
         st = chat.state
         tag = st["mode"] + (f" · {st['forced']}" if st.get("forced") else "")
@@ -817,9 +842,16 @@ def main(argv=None):
             break
         except KeyboardInterrupt:
             print()
+            if time.time() - last_ctrl_c < EXIT_WINDOW:
+                break
+            last_ctrl_c = time.time()
+            chat.dim("· press Ctrl-C again to exit (or type exit)")
             continue
+        last_ctrl_c = 0.0
         if not line.strip():
             continue
+        if is_exit_word(line):
+            break
         render.show_user(con, f"{tag} › ", line, sys.stdin.isatty() and sys.stdout.isatty())
         try:
             if chat.handle(line) is False:

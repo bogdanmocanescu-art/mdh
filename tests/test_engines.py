@@ -16,7 +16,8 @@ def test_claude_first_turn_then_resume_and_hook_skip_flags():
     assert first[first.index("--setting-sources") + 1] == ""
     with open(first[first.index("--settings") + 1]) as f:
         s = json.load(f)
-    assert list(s) == ["hooks"] and list(s["hooks"]) == ["PreToolUse"]
+    # only the hook and permissions (the owner's allow/deny list, since -p cannot ask)
+    assert sorted(s) == ["hooks", "permissions"] and list(s["hooks"]) == ["PreToolUse"]
     assert "mdh-guard-hook claude" in s["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     assert "--strict-mcp-config" in first
     assert later[later.index("--model") + 1] == "opus" and later[later.index("--effort") + 1] == "high"

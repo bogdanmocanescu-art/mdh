@@ -32,7 +32,7 @@ TABLE = [
     ("diff", (), "/diff", "git diff --stat and the diff, paged", "-", "-"),
     ("mcp", (), "/mcp", "MCP servers configured for each CLI (read-only)", "claude mcp list", "codex mcp list"),
     ("verify", (), "/verify", "check the signafAIde records", "-", "-"),
-    ("exit", ("quit",), "/exit", "leave (Ctrl-D too)", "-", "-"),
+    ("exit", ("quit",), "/exit", "leave (also: exit, quit, Ctrl-D, Ctrl-C twice)", "-", "-"),
 ]
 
 ALIASES = {}
@@ -104,7 +104,7 @@ def help_text():
     return ("Commands:\n" + "\n".join(rows) + "\n"
             "  Any other /command is passed through as the prompt to the current provider: Claude runs its skills\n"
             "  and custom commands that way (e.g. /code-review); Codex reads it as plain text.\n"
-            "  A line ending in \\ continues on the next line. Ctrl-C stops the running reply; Ctrl-D exits.")
+            "  A line ending in \\ continues on the next line. Ctrl-C stops the running reply; at the prompt, Ctrl-C twice, Ctrl-D, exit or quit leaves.")
 
 
 def readme_table():
