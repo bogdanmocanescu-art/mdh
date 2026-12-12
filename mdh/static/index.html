@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MDH (Model Dual Harness)</title>
+<link rel="icon" href="/icon.svg">
+<style>
+:root{--bg:#f6f6f4;--panel:#fff;--ink:#1d1f21;--mute:#6b6f73;--line:#e2e2de;--acc:#2f6f5e;--acc-ink:#fff;--warn:#a5531a;--bad:#b3261e;--ok:#2f6f5e;--add:#e6f4ea;--del:#fbe9e7;--mark:#fff3b0;--bar:#e8e8e4}
+@media (prefers-color-scheme:dark){:root{--bg:#141516;--panel:#1c1d1f;--ink:#e6e6e3;--mute:#9a9ea3;--line:#2c2e31;--acc:#5fb39b;--acc-ink:#0f1211;--warn:#e0995e;--bad:#f08a80;--ok:#5fb39b;--add:#1d3326;--del:#3a2220;--mark:#5a4b12;--bar:#2a2c2f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;align-items:center;gap:20px;padding:10px 18px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header b{font-size:15px;letter-spacing:.02em}
+nav{display:flex;gap:2px;flex-wrap:wrap}
+nav button{background:none;border:0;padding:7px 12px;border-radius:6px;color:var(--mute);font:inherit;cursor:pointer}
+nav button.on{background:var(--bg);color:var(--ink);font-weight:600}
+#pill{margin-left:auto;display:flex;gap:10px;font-size:12px;color:var(--mute)}
+main{padding:18px;max-width:1280px;margin:0 auto}
+section{display:none}section.on{display:block}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px}
+h2{font-size:15px;margin:0 0 10px}h3{font-size:13px;margin:12px 0 6px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 9px}
+textarea{width:100%;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+button.b{font:inherit;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:6px 12px;cursor:pointer}
+button.p{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+button.d{color:var(--bad)}
+button:disabled{opacity:.5;cursor:default}
+table{width:100%;border-collapse:collapse}
+td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--mute);font-weight:600}
+tr.click{cursor:pointer}tr.click:hover{background:var(--bg)}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;word-break:break-all}
+.mute{color:var(--mute)}.small{font-size:12px}
+.snip{color:var(--mute);font-size:12.5px;margin-top:2px}.snip mark{background:var(--mark);color:inherit}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:4px 12px}.kv div:nth-child(odd){color:var(--mute)}
+.tag{display:inline-block;padding:1px 7px;border-radius:10px;background:var(--bg);border:1px solid var(--line);font-size:12px;margin:0 4px 2px 0}
+.st-ok{color:var(--ok);font-weight:600}.st-bad{color:var(--bad);font-weight:600}.st-warn{color:var(--warn);font-weight:600}
+.meter{height:8px;background:var(--bar);border-radius:4px;position:relative;overflow:hidden;margin:4px 0}
+.meter i{position:absolute;left:0;top:0;bottom:0;background:var(--acc)}
+.meter u{position:absolute;top:0;bottom:0;background:var(--warn);opacity:.35}
+pre.out{white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:560px;overflow:auto;font-size:13px}
+pre.diff{white-space:pre;overflow:auto;max-height:520px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;font-size:12.5px}
+pre.diff .a{background:var(--add);display:block}pre.diff .r{background:var(--del);display:block}pre.diff .h{color:var(--mute);display:block}
+.pager{display:flex;gap:8px;align-items:center;margin-top:10px}
+.err{color:var(--bad)}
+dialog{border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);width:min(1100px,94vw);max-height:90vh;padding:16px}
+dialog::backdrop{background:rgba(0,0,0,.35)}
+svg.spark{width:100%;height:60px;display:block}
+@media (max-width:700px){.grid2{grid-template-columns:1fr}.kv{grid-template-columns:110px 1fr}header{flex-wrap:wrap}}
+</style>
+</head>
+<body>
+<header>
+  <b title="Model Dual Harness">MDH</b>
+  <nav id="nav">
+    <button data-t="usage" class="on">Subscriptions</button>
+    <button data-t="files">Files</button>
+    <button data-t="scen">Scenarios</button>
+    <button data-t="runs">Runs</button>
+    <button data-t="index">Index</button>
+  </nav>
+  <div id="pill"></div>
+</header>
+<main>
+
+<section id="t-usage" class="on">
+  <div class="row" style="margin-bottom:12px"><button class="b" id="u-poll">Refresh now</button><span class="mute small" id="u-note">Polled every 5 minutes. Auto runs go to the available subscription with the most headroom.</span></div>
+  <div class="grid2" id="u-cards"></div>
+</section>
+
+<section id="t-files">
+  <div class="card">
+    <div class="row">
+      <input id="f-q" placeholder="Search text, title or path" style="flex:2;min-width:220px">
+      <input id="f-prefix" placeholder="Path starts with" style="flex:1;min-width:160px">
+      <input id="f-tag" placeholder="Tag" style="width:110px">
+      <select id="f-sort"><option value="rank">Best match</option><option value="mtime">Newest</option><option value="path">Path</option><option value="size">Largest</option></select>
+      <label class="small mute"><input type="checkbox" id="f-missing"> Missing</label>
+      <button class="b p" id="f-go">Search</button>
+    </div>
+  </div>
+  <div class="card"><div id="f-count" class="mute small"></div><table><tbody id="f-rows"></tbody></table><div class="pager" id="f-pager"></div></div>
+</section>
+
+<section id="t-scen">
+  <div class="grid2">
+    <div class="card"><h2>Scenarios</h2><table><tbody id="s-rows"></tbody></table><div style="margin-top:10px"><button class="b" id="s-new">New scenario</button></div></div>
+    <div class="card" id="s-form">
+      <h2 id="s-title">Scenario</h2>
+      <input type="hidden" id="s-id">
+      <div class="kv">
+        <div>Name</div><div><input id="s-name" style="width:100%"></div>
+        <div>Description</div><div><input id="s-desc" style="width:100%"></div>
+        <div>Mode</div><div><select id="s-mode"><option value="ask">Ask: one answer over many files</option><option value="per_file">Per file: one answer per file, one report</option><option value="edit">Edit: proposed rewrite per file, you approve each diff</option></select></div>
+        <div>Provider</div><div><select id="s-prov"><option value="auto">Auto (available, most headroom first)</option><option value="claude">Claude subscription</option><option value="codex">ChatGPT subscription (Codex)</option></select></div>
+        <div>Model</div><div><input id="s-model" style="width:100%" placeholder="blank = CLI default. With Auto: claude=opus, codex=gpt-5.5"></div>
+        <div>Search</div><div><input id="s-query" style="width:100%" placeholder="Search words. Ask mode with this blank uses the question."></div>
+        <div>Path starts with</div><div><input id="s-prefix" style="width:100%"></div>
+        <div>Path glob</div><div><input id="s-glob" style="width:100%" placeholder="*/docs/*.md"></div>
+        <div>Tag</div><div><input id="s-tag" style="width:100%"></div>
+        <div>Max files</div><div><input id="s-limit" type="number" min="1" style="width:100px"></div>
+      </div>
+      <h3>Prompt</h3>
+      <div class="small mute">Placeholders: {{input}} the text you type at run time, {{files}} all matched files (ask), {{path}} and {{content}} one file (per file, edit).</div>
+      <textarea id="s-prompt" rows="9"></textarea>
+      <div class="row" style="margin-top:10px"><button class="b p" id="s-save">Save</button><button class="b d" id="s-del">Delete</button><span id="s-msg" class="small"></span></div>
+      <h3>Run</h3>
+      <textarea id="r-input" rows="3" placeholder="Question or extra instruction ({{input}})"></textarea>
+      <div class="row" style="margin-top:8px"><button class="b" id="r-preview">Preview files</button><button class="b p" id="r-run">Run</button><span id="r-msg" class="small"></span></div>
+      <div id="r-prev" class="small" style="margin-top:8px"></div>
+    </div>
+  </div>
+</section>
+
+<section id="t-runs">
+  <div class="card"><table><thead><tr><th>#</th><th>Scenario</th><th>Input</th><th>Status</th><th>Provider</th><th>Progress</th><th>Started</th></tr></thead><tbody id="runs-rows"></tbody></table><div class="pager" id="runs-pager"></div></div>
+  <div class="card" id="run-detail" style="display:none"></div>
+</section>
+
+<section id="t-index">
+  <div class="grid2">
+    <div class="card"><h2>Index</h2><div class="kv" id="i-kv"></div>
+      <div class="row" style="margin-top:12px"><button class="b p" id="i-start">Scan now</button><button class="b" id="i-stop">Stop scan</button></div>
+      <div class="small mute" style="margin-top:8px">Scans run at idle disk and CPU priority. Unchanged files are skipped on rescans.</div>
+      <h3>Largest folders</h3><table><tbody id="i-top"></tbody></table>
+    </div>
+    <div class="card"><h2>Settings</h2>
+      <div class="kv">
+        <div>Roots</div><div><input id="c-roots" style="width:100%"></div>
+        <div>Extensions</div><div><input id="c-ext" style="width:100%"></div>
+        <div>Skip paths</div><div><input id="c-skip" style="width:100%"></div>
+        <div>Rescan every</div><div><input id="c-rescan" type="number" min="0" style="width:90px"> min (0 = manual)</div>
+        <div>Provider order</div><div><input id="c-order" style="width:100%"></div>
+        <div>Parallel calls</div><div><input id="c-workers" type="number" min="1" max="4" style="width:90px"></div>
+        <div>Max files per run</div><div><input id="c-maxrun" type="number" min="1" style="width:90px"></div>
+        <div>Call timeout</div><div><input id="c-timeout" type="number" min="30" style="width:90px"> s</div>
+      </div>
+      <div class="row" style="margin-top:12px"><button class="b p" id="c-save">Save settings</button><span id="c-msg" class="small"></span></div>
+      <h3>Tags</h3><div id="i-tags"></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<dialog id="dlg"><div id="dlg-body"></div></dialog>
+
+<script>
+const TOKEN="__MDH_TOKEN__";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+async function api(path,body){
+  const r=await fetch(path,{method:body?"POST":"GET",headers:{"X-MDH-Token":TOKEN,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  const j=await r.json().catch(()=>({error:"bad response"}));
+  if(!r.ok) throw new Error(j.error||r.status);
+  return j;
+}
+const fmtT=t=>{if(!t)return"";const d=new Date(t*1000);return d.toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})};
+const fmtIn=t=>{if(!t)return"";let s=t-Date.now()/1000;const neg=s<0;s=Math.abs(s);const h=Math.floor(s/3600),m=Math.floor(s%3600/60);const d=Math.floor(h/24);const txt=d>=2?`${d}d ${h%24}h`:h?`${h}h ${m}m`:`${m}m`;return neg?txt+" ago":"in "+txt};
+const fmtB=n=>n>1e9?(n/1e9).toFixed(1)+" GB":n>1e6?(n/1e6).toFixed(1)+" MB":n>1e3?(n/1e3).toFixed(0)+" KB":n+" B";
+const WN={five_hour:"5-hour window",session:"5-hour window",seven_day:"Weekly",weekly_all:"Weekly, all models"};
+const wname=k=>WN[k]||(k.startsWith("weekly_scoped:")?"Weekly, "+k.split(":")[1]+" only":k.replace(/_/g," "));
+const PN={claude:"Claude subscription",codex:"ChatGPT subscription (Codex)"};
+
+document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>show(b.dataset.t));
+function show(t){document.querySelectorAll("#nav button").forEach(x=>x.classList.toggle("on",x.dataset.t===t));
+  document.querySelectorAll("main section").forEach(s=>s.classList.toggle("on",s.id==="t-"+t));
+  ({usage:loadUsage,files:loadFiles,scen:loadScen,runs:loadRuns,index:loadIndex})[t]();}
+
+/* ---------- subscriptions ---------- */
+async function loadUsage(){
+  const u=await api("/api/usage");
+  $("#pill").innerHTML=Object.entries(u).map(([k,v])=>`<span class="${v.available?"st-ok":"st-bad"}">${esc(k)} ${v.available?"available":"unavailable"}</span>`).join("");
+  if(!$("#t-usage").classList.contains("on"))return;
+  const cards=[];
+  for(const [p,v] of Object.entries(u)){
+    const w=Object.entries(v.windows).sort((a,b)=>(a[1].window_minutes||0)-(b[1].window_minutes||0));
+    const wins=w.map(([name,f])=>{
+      const proj=f.projected_at_reset;
+      const cls=f.full_at?"st-bad":(proj!=null&&proj>=90)?"st-warn":"st-ok";
+      const verdict=f.full_at?`Runs out ${fmtIn(f.full_at)} (${fmtT(f.full_at)}), before the reset`:proj!=null?`Forecast at reset: ${proj}%`:"No forecast yet: "+(f.basis||"not enough readings");
+      return `<h3>${esc(wname(name))}</h3>
+      <div class="meter"><u style="left:${Math.min(100,+f.used_percent)}%;width:${Math.max(0,Math.min(100,+(proj??f.used_percent))-f.used_percent)}%"></u><i style="width:${Math.min(100,+f.used_percent)}%"></i></div>
+      <div class="kv small"><div>Used</div><div>${+f.used_percent}%${f.note?` <span class="mute">(${esc(f.note)})</span>`:""}</div>
+      <div>Resets</div><div>${f.resets_at?fmtIn(f.resets_at)+" ("+fmtT(f.resets_at)+")":"unknown"}</div>
+      <div>Burn rate</div><div>${f.rate_per_hour!=null?(+f.rate_per_hour)+"% per hour <span class=mute>("+esc(f.basis)+")</span>":"n/a"}</div>
+      <div>Forecast</div><div class="${cls}">${verdict}</div>
+      <div>Reading from</div><div>${fmtIn(f.as_of)}</div></div>
+      <svg class="spark" data-p="${esc(p)}" data-w="${esc(name)}"></svg>`}).join("")||`<div class="mute small">No usage readings yet.</div>`;
+    const lp=v.last_poll||{};
+    cards.push(`<div class="card"><h2>${esc(PN[p]||p)} <span class="${v.available?"st-ok":"st-bad"}" style="float:right">${v.available?"Available":"Unavailable"}</span></h2>
+      <div class="kv small">
+      <div>Login</div><div>${v.login.logged_in?"logged in":"<span class=st-bad>not logged in</span>"}${v.login.plan?" · "+esc(v.login.plan):""}${v.login.tier?" · "+esc(v.login.tier):""}</div>
+      ${v.reasons.length?`<div>Why</div><div class="st-bad">${esc(v.reasons.join("; "))}</div>`:""}
+      ${v.blocked_until?`<div>Blocked until</div><div>${fmtT(v.blocked_until)}</div>`:""}
+      <div>Harness calls 24h</div><div>${+v.calls_24h} (${+(v.ok_24h||0)} ok)</div>
+      <div>Last call</div><div>${v.last_call?fmtIn(v.last_call.ts)+" · "+(v.last_call.ok?"ok":"<span class=st-bad>"+esc(v.last_call.error.slice(0,160))+"</span>"):"none yet"}</div>
+      <div>Last poll</div><div>${lp.ts?fmtIn(lp.ts):"pending"}${lp.error?` <span class="st-warn">${esc(lp.error)}</span>`:""}</div>
+      </div>${wins}</div>`);
+  }
+  $("#u-cards").innerHTML=cards.join("");
+  document.querySelectorAll("svg.spark").forEach(drawSpark);
+}
+async function drawSpark(svg){
+  const pts=await api(`/api/usage/history?provider=${encodeURIComponent(svg.dataset.p)}&window=${encodeURIComponent(svg.dataset.w)}&hours=48`);
+  if(pts.length<2){const d=document.createElement("div");d.className="small mute";d.textContent="History appears after a few readings.";svg.replaceWith(d);return}
+  const W=600,H=60,t0=pts[0].ts,t1=pts[pts.length-1].ts||t0+1;
+  const x=t=>((t-t0)/Math.max(1,t1-t0))*W, y=v=>H-2-(Math.min(100,v)/100)*(H-4);
+  svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.setAttribute("preserveAspectRatio","none");
+  const NS="http://www.w3.org/2000/svg";
+  const ln=document.createElementNS(NS,"line");Object.entries({x1:0,x2:W,y1:y(100),y2:y(100)}).forEach(([k,v])=>ln.setAttribute(k,v));ln.style.stroke="var(--line)";
+  const pl=document.createElementNS(NS,"polyline");pl.style.stroke="var(--acc)";Object.entries({fill:"none","stroke-width":1.5,"vector-effect":"non-scaling-stroke",points:pts.map(p=>x(+p.ts)+","+y(+p.used_percent)).join(" ")}).forEach(([k,v])=>pl.setAttribute(k,v));
+  const tt=document.createElementNS(NS,"title");tt.textContent="Last 48 hours, 0 to 100%";
+  svg.replaceChildren(ln,pl,tt);
+}
+$("#u-poll").onclick=async()=>{$("#u-poll").disabled=true;try{await api("/api/usage/poll",{});await loadUsage()}finally{$("#u-poll").disabled=false}};
+
+/* ---------- files ---------- */
+let fPage=1;
+async function loadFiles(){
+  const p=new URLSearchParams({q:$("#f-q").value,prefix:$("#f-prefix").value,tag:$("#f-tag").value,sort:$("#f-sort").value,missing:$("#f-missing").checked?"1":"0",page:fPage,per:50});
+  try{
+    const r=await api("/api/files?"+p);
+    $("#f-count").textContent=`${r.total.toLocaleString()} files`;
+    $("#f-rows").innerHTML=r.rows.map(f=>`<tr class="click" data-path="${esc(f.path)}"><td><div><b>${esc(f.title)}</b> ${f.tags?f.tags.split(",").map(t=>`<span class=tag>${esc(t)}</span>`).join(""):""}</div><div class="mono mute">${esc(f.path)}</div>${f.snip?`<div class=snip>${esc(f.snip).replace(/\[\[/g,"<mark>").replace(/\]\]/g,"</mark>")}</div>`:""}</td><td class="small mute" style="white-space:nowrap">${fmtB(+f.size)}<br>${fmtT(f.mtime)}</td></tr>`).join("")||`<tr><td class=mute>No files. Run a scan on the Index tab if the index is empty.</td></tr>`;
+    pager("#f-pager",r,n=>{fPage=n;loadFiles()});
+    document.querySelectorAll("#f-rows tr.click").forEach(tr=>tr.onclick=()=>openFile(tr.dataset.path));
+  }catch(e){$("#f-count").textContent=e.message}
+}
+function pager(sel,r,go){const pages=Math.max(1,Math.ceil(r.total/r.per));
+  $(sel).innerHTML=`<button class="b" ${r.page<=1?"disabled":""} data-n="${r.page-1}">Previous</button><span class="small mute">Page ${+r.page} of ${pages}</span><button class="b" ${r.page>=pages?"disabled":""} data-n="${r.page+1}">Next</button>`;
+  $(sel).querySelectorAll("button").forEach(b=>b.onclick=()=>go(+b.dataset.n));}
+["#f-q","#f-prefix","#f-tag"].forEach(s=>$(s).addEventListener("keydown",e=>{if(e.key==="Enter"){fPage=1;loadFiles()}}));
+$("#f-go").onclick=()=>{fPage=1;loadFiles()};$("#f-sort").onchange=$("#f-missing").onchange=()=>{fPage=1;loadFiles()};
+const msg=(sel,text,bad)=>{const el=$(sel);if(!el)return;el.textContent=text;el.className="small"+(bad?" err":"")};
+
+async function openFile(path){
+  const r=await api("/api/file?path="+encodeURIComponent(path));
+  const m=r.meta;
+  $("#dlg-body").innerHTML=`<div class="row"><h2 style="margin:0;flex:1">${esc(m.title)}</h2><button class="b" id="d-close">Close</button></div>
+   <div class="mono mute" style="margin:4px 0 10px">${esc(m.path)}</div>
+   ${r.content==null?`<div class=err>${esc(r.error)}</div>`:`
+   <div class="row" style="margin-bottom:8px"><input id="d-tags" value="${esc(m.tags)}" placeholder="tags, comma separated" style="flex:1"><input id="d-note" value="${esc(m.note)}" placeholder="note" style="flex:2"><button class="b" id="d-meta">Save tags</button></div>
+   <textarea id="d-text" rows="24" ${r.writable?"":"readonly"}>${esc(r.content)}</textarea>
+   <div class="row" style="margin-top:8px">${r.writable?`<button class="b p" id="d-save">Save file</button>`:`<span class="mute small">Read only for your user.</span>`}<span id="d-msg" class="small"></span><span class="small mute" style="margin-left:auto">${fmtB(+r.size)} · changed ${fmtT(r.mtime)}${m.truncated?" · index holds the first part only":""}</span></div>`}`;
+  $("#dlg").showModal();$("#d-close").onclick=()=>$("#dlg").close();
+  if(r.content==null)return;
+  $("#d-meta").onclick=async()=>{try{await api("/api/file/meta",{path:m.path,tags:$("#d-tags").value,note:$("#d-note").value});msg("#d-msg","Tags saved")}catch(e){msg("#d-msg",e.message,1)}};
+  if(r.writable)$("#d-save").onclick=async()=>{try{const s=await api("/api/file/save",{path:m.path,content:$("#d-text").value,base_mtime:r.mtime,base_size:r.size});msg("#d-msg","Saved. Backup: "+s.backup);const again=await api("/api/file?path="+encodeURIComponent(m.path));r.mtime=again.mtime;r.size=again.size}catch(e){msg("#d-msg",e.message,1)}};
+}
+
+/* ---------- scenarios ---------- */
+let scen=[];
+async function loadScen(){scen=await api("/api/scenarios");
+  $("#s-rows").innerHTML=scen.map(s=>`<tr class="click" data-id="${+s.id}"><td><b>${esc(s.name)}</b><div class="small mute">${esc(s.description)}</div></td><td class="small mute">${esc(s.mode)}<br>${esc(s.provider)}</td></tr>`).join("");
+  document.querySelectorAll("#s-rows tr").forEach(tr=>tr.onclick=()=>fillScen(scen.find(s=>s.id==tr.dataset.id)));
+  if(!$("#s-id").value&&scen[0])fillScen(scen[0]);}
+function fillScen(s){s=s||{selector:{},mode:"ask",provider:"auto"};
+  $("#s-title").textContent=s.id?s.name:"New scenario";$("#s-id").value=s.id||"";$("#s-name").value=s.name||"";$("#s-desc").value=s.description||"";
+  $("#s-mode").value=s.mode;$("#s-prov").value=s.provider;$("#s-model").value=s.model||"";$("#s-prompt").value=s.prompt||"";
+  const sel=s.selector||{};$("#s-query").value=sel.query||"";$("#s-prefix").value=sel.prefix||"";$("#s-glob").value=sel.glob||"";$("#s-tag").value=sel.tag||"";$("#s-limit").value=sel.limit||20;
+  msg("#s-msg","");msg("#r-msg","");$("#r-prev").textContent="";}
+$("#s-new").onclick=()=>fillScen(null);
+function scenBody(){const sel={};[["query","#s-query"],["prefix","#s-prefix"],["glob","#s-glob"],["tag","#s-tag"]].forEach(([k,s])=>{if($(s).value.trim())sel[k]=$(s).value.trim()});sel.limit=+$("#s-limit").value||20;
+  return {id:$("#s-id").value||undefined,name:$("#s-name").value,description:$("#s-desc").value,mode:$("#s-mode").value,provider:$("#s-prov").value,model:$("#s-model").value,prompt:$("#s-prompt").value,selector:sel}}
+async function saveScen(){const r=await api("/api/scenarios",scenBody());$("#s-id").value=r.id;await loadScen();return r.id}
+$("#s-save").onclick=async()=>{try{await saveScen();msg("#s-msg","Saved")}catch(e){msg("#s-msg",e.message,1)}};
+$("#s-del").onclick=async()=>{if(!$("#s-id").value||!confirm("Delete this scenario?"))return;await api("/api/scenarios/delete",{id:+$("#s-id").value});$("#s-id").value="";loadScen()};
+$("#r-preview").onclick=async()=>{try{const id=await saveScen();const p=await api("/api/preview",{scenario_id:id,input:$("#r-input").value});
+  $("#r-prev").innerHTML=`<b>${+p.count} files, ${+p.calls} model call${p.calls==1?"":"s"}</b><div class="mono mute">${p.paths.map(esc).join("<br>")}${p.count>p.paths.length?"<br>…":""}</div>`}catch(e){$("#r-prev").textContent=e.message}};
+$("#r-run").onclick=async()=>{try{const id=await saveScen();const p=await api("/api/preview",{scenario_id:id,input:$("#r-input").value});
+  if(p.calls>5&&!confirm(`This makes ${p.calls} model calls on your subscriptions. Run it?`))return;
+  const r=await api("/api/runs",{scenario_id:id,input:$("#r-input").value});show("runs");openRun(r.id)}catch(e){msg("#r-msg",e.message,1)}};
+
+/* ---------- runs ---------- */
+let rPage=1,openRunId=null,runTimer=null;
+async function loadRuns(){const r=await api("/api/runs?page="+rPage);
+  $("#runs-rows").innerHTML=r.rows.map(x=>`<tr class="click" data-id="${+x.id}"><td>${+x.id}</td><td>${esc(x.scenario_name)}</td><td class="small">${esc((x.input||"").slice(0,80))}</td><td class="${x.status==="error"?"st-bad":x.status==="done"?"st-ok":""}">${esc(x.status)}</td><td>${esc(x.provider_used)}</td><td>${+x.done}/${+x.total}</td><td class="small mute">${fmtT(x.created_at)}</td></tr>`).join("")||`<tr><td class=mute colspan=7>No runs yet.</td></tr>`;
+  pager("#runs-pager",r,n=>{rPage=n;loadRuns()});
+  document.querySelectorAll("#runs-rows tr.click").forEach(tr=>tr.onclick=()=>openRun(+tr.dataset.id));
+  if(openRunId)openRun(openRunId,true);}
+async function openRun(id,quiet){openRunId=id;const d=await api("/api/run?id="+id),r=d.run;
+  const live=["queued","running"].includes(r.status);
+  const items=d.items.map(i=>`<tr class="${i.has_proposal||i.out_len?"click":""}" data-id="${+i.id}"><td class="mono">${esc(i.path)}</td><td class="${i.status==="error"?"st-bad":i.status==="proposed"?"st-warn":""}">${esc(i.status)}${i.decision?" · "+esc(i.decision):""}</td><td>${esc(i.provider)}</td><td class="small err">${esc(i.error&&!i.error.startsWith("backup")?i.error:"")}</td></tr>`).join("");
+  $("#run-detail").style.display="block";
+  $("#run-detail").innerHTML=`<div class="row"><h2 style="margin:0;flex:1">Run ${+r.id}: ${esc(r.scenario_name)}</h2>${live?`<button class="b d" id="run-cancel">Cancel</button>`:""}</div>
+   <div class="kv small" style="margin:8px 0"><div>Status</div><div>${esc(r.status)} ${+r.done}/${+r.total}</div><div>Provider</div><div>${esc(r.provider_used)||"-"}</div><div>Input</div><div>${esc(r.input)||"-"}</div>${r.error?`<div>Result</div><div class="${r.status==="error"?"err":""}">${esc(r.error)}</div>`:""}</div>
+   ${r.output?`<h3>Answer</h3><pre class="out">${esc(r.output)}</pre>`:""}
+   ${d.items.length?`<h3>${r.mode==="ask"?"Files given to the model":"Files"}</h3><table><tbody id="items">${items}</tbody></table>`:""}`;
+  if(live)$("#run-cancel").onclick=()=>api("/api/run/cancel",{id}).then(()=>openRun(id));
+  document.querySelectorAll("#items tr.click").forEach(tr=>tr.onclick=()=>openItem(+tr.dataset.id));
+  clearTimeout(runTimer);if(live)runTimer=setTimeout(()=>{if($("#t-runs").classList.contains("on"))loadRuns()},3000);}
+async function openItem(id){const it=await api("/api/item?id="+id);
+  const diff=it.diff!=null?it.diff.split("\n").map(l=>`<span class="${l.startsWith("+")&&!l.startsWith("+++")?"a":l.startsWith("-")&&!l.startsWith("---")?"r":l.startsWith("@@")?"h":""}">${esc(l)||" "}</span>`).join(""):"";
+  $("#dlg-body").innerHTML=`<div class="row"><h2 style="margin:0;flex:1" class="mono">${esc(it.path)}</h2><button class="b" id="d-close">Close</button></div>
+   ${it.diff!=null?`${it.stale?`<div class="err small" style="margin:6px 0">The file changed after this proposal. Approving will be refused; run the scenario again.</div>`:""}<pre class="diff">${diff}</pre>
+   ${it.decision?`<div class="small">Decision: ${esc(it.decision)} ${esc(it.error||"")}</div>`:`<details><summary class="small">Edit the proposal before approving</summary><textarea id="d-prop" rows="16">${esc(it.proposed)}</textarea></details>
+   <div class="row" style="margin-top:8px"><button class="b p" id="d-ok" ${it.stale?"disabled":""}>Approve and write</button><button class="b d" id="d-no">Reject</button><span id="d-msg" class="small"></span></div>`}`
+   :`<pre class="out">${esc(it.output)}</pre>`}`;
+  $("#dlg").showModal();$("#d-close").onclick=()=>$("#dlg").close();
+  if(it.diff!=null&&!it.decision){
+    $("#d-ok").onclick=async()=>{try{const p=$("#d-prop");const r=await api("/api/item/decide",{id,decision:"approve",content:p&&p.value!==it.proposed?p.value:null});msg("#d-msg","Written. Backup: "+r.backup);openRun(openRunId)}catch(e){msg("#d-msg",e.message,1)}};
+    $("#d-no").onclick=async()=>{await api("/api/item/decide",{id,decision:"reject"});$("#dlg").close();openRun(openRunId)};}
+}
+
+/* ---------- index + settings ---------- */
+let idxTimer=null;
+const n=v=>(+v||0).toLocaleString();
+async function loadIndex(){const s=await api("/api/stats"),c=await api("/api/config"),sc=s.scan;
+  $("#i-kv").innerHTML=`<div>Files</div><div>${n(s.files)} (${fmtB(+s.bytes)})</div><div>Missing</div><div>${n(s.missing)}</div>
+   <div>Scan</div><div class="${s.running?"st-warn":""}">${s.running?"running":esc(sc.status||"never run")}</div>
+   ${sc.started?`<div>Started</div><div>${fmtT(+sc.started)}</div>`:""}${sc.finished?`<div>Finished</div><div>${fmtT(+sc.finished)}</div>`:""}
+   <div>Folders walked</div><div>${n(sc.dirs)}</div><div>Seen</div><div>${n(sc.seen)}</div>
+   <div>New / changed / gone</div><div>${n(sc.added)} / ${n(sc.updated)} / ${n(sc.removed)}</div><div>Unreadable</div><div>${n((+sc.errors||0)+(+sc.read_errors||0))}</div>
+   ${s.running&&sc.current?`<div>Now in</div><div class="mono">${esc(sc.current)}</div>`:""}`;
+  $("#i-start").disabled=s.running;$("#i-stop").disabled=!s.running;
+  $("#i-tags").innerHTML=s.tags.map(([t,k])=>`<span class=tag>${esc(t)} ${+k}</span>`).join("")||`<span class="mute small">No tags yet. Tag files from the file view.</span>`;
+  const top=await api("/api/top?depth=3");$("#i-top").innerHTML=top.map(([p,k])=>`<tr><td class=mono>${esc(p)}</td><td>${n(k)}</td></tr>`).join("");
+  if(document.activeElement.tagName!=="INPUT"){$("#c-roots").value=c.roots.join(", ");$("#c-ext").value=c.extensions.join(", ");$("#c-skip").value=c.exclude_paths.join(", ");
+  $("#c-rescan").value=c.rescan_minutes;$("#c-order").value=c.providers_order.join(", ");$("#c-workers").value=c.workers;$("#c-maxrun").value=c.max_files_per_run;$("#c-timeout").value=c.provider_timeout_s;}
+  clearTimeout(idxTimer);if(s.running)idxTimer=setTimeout(()=>{if($("#t-index").classList.contains("on"))loadIndex()},2000);}
+$("#i-start").onclick=()=>api("/api/scan/start",{}).then(loadIndex);$("#i-stop").onclick=()=>api("/api/scan/stop",{}).then(()=>setTimeout(loadIndex,800));
+const list=s=>s.split(",").map(x=>x.trim()).filter(Boolean);
+$("#c-save").onclick=async()=>{try{await api("/api/config",{roots:list($("#c-roots").value),extensions:list($("#c-ext").value),exclude_paths:list($("#c-skip").value),rescan_minutes:+$("#c-rescan").value,providers_order:list($("#c-order").value),workers:Math.max(1,Math.min(4,+$("#c-workers").value)),max_files_per_run:+$("#c-maxrun").value,provider_timeout_s:+$("#c-timeout").value});msg("#c-msg","Saved")}catch(e){msg("#c-msg",e.message,1)}};
+
+loadUsage();setInterval(loadUsage,60000);
+</script>
+</body>
+</html>

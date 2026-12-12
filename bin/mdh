@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""mdh: the MDH (Model Dual Harness) terminal chat. install.py links ~/.local/bin/mdh to this, run with the
+project's .venv Python."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+
+from mdh.chat import main  # noqa: E402
+
+sys.exit(main())

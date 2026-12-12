@@ -1,0 +1,18 @@
+{"type":"thread.started","thread_id":"01a26ae7-be3e-74f0-8351-a4241dad8dd8"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."}}
+{"type":"item.completed","item":{"id":"item_1","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"I’ll run the command."}}
+{"type":"item.started","item":{"id":"item_3","type":"command_execution","command":"/bin/bash -lc 'echo mdh-ok'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"command_execution","command":"/bin/bash -lc 'echo mdh-ok'","aggregated_output":"mdh-ok\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"mdh-ok"}}
+{"type":"turn.completed","usage":{"input_tokens":34491,"cached_input_tokens":30848,"cache_write_input_tokens":0,"output_tokens":47,"reasoning_output_tokens":0}}
+{"type":"thread.started","thread_id":"01a26ae7-be3e-74f0-8351-a4241dad8dd8"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."}}
+{"type":"item.completed","item":{"id":"item_1","type":"error","message":"`--dangerously-bypass-hook-trust` is enabled. Enabled hooks may run without review for this invocation."}}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"I’ll create `a.txt` with `apply_patch`."}}
+{"type":"item.started","item":{"id":"item_3","type":"file_change","changes":[{"path":"/work/demo/a.txt","kind":"add"}],"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_3","type":"file_change","changes":[{"path":"/work/demo/a.txt","kind":"add"}],"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"done."}}
+{"type":"turn.completed","usage":{"input_tokens":69468,"cached_input_tokens":65408,"cache_write_input_tokens":0,"output_tokens":122,"reasoning_output_tokens":0}}
