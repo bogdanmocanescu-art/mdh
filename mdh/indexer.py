@@ -116,6 +116,7 @@ def run():
 
 
 if __name__ == "__main__":
+    os.umask(0o077)
     db.init()
     run()
     sys.exit(0)

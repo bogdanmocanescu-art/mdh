@@ -1,0 +1,5 @@
+{"type": "session_meta", "payload": {"id": "01aa-codex-thread", "cwd": "/work/proj"}}
+{"type": "response_item", "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "<environment_context>\n<cwd>/work/proj</cwd>"}]}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "Fix the failing test"}]}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "CommandExecution", "command": ["pytest"]}}}
+{"type": "event_msg", "payload": {"type": "item_completed", "item": {"type": "AgentMessage", "content": [{"type": "Text", "text": "Fixed: off-by-one in lexer.py."}]}}}

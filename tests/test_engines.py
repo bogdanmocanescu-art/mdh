@@ -17,7 +17,7 @@ def test_claude_first_turn_then_resume_and_hook_skip_flags():
     with open(first[first.index("--settings") + 1]) as f:
         s = json.load(f)
     assert list(s) == ["hooks"] and list(s["hooks"]) == ["PreToolUse"]
-    assert "mdh.guard hook claude" in s["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert "mdh-guard-hook claude" in s["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
     assert "--strict-mcp-config" in first
     assert later[later.index("--model") + 1] == "opus" and later[later.index("--effort") + 1] == "high"
     for flag in ("--output-format", "--verbose", "--include-partial-messages", "--include-hook-events"):
@@ -48,7 +48,7 @@ def test_codex_hook_override_is_valid_toml():
     ov = engines.codex_hook_override()
     doc = tomllib.loads(ov)
     h = doc["hooks"]["PreToolUse"][0]
-    assert h["matcher"] == "*" and "mdh.guard hook codex" in h["hooks"][0]["command"]
+    assert h["matcher"] == "*" and "mdh-guard-hook codex" in h["hooks"][0]["command"]
     assert "--dangerously-bypass-hook-trust" in engines.codex_cmd(CFG, None, "edit", "/w")
 
 

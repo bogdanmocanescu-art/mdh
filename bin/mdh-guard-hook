@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""The signafAIde PreToolUse hook for mdh's claude and codex calls.
+
+Run as `python -I <this file> claude|codex`. -I keeps the folder being worked on (the hook's cwd) and
+PYTHON* variables off sys.path, so a json.py, signafaide.py or mdh/ in that folder can't run here. This file
+puts only the mdh repo on sys.path. Anything that goes wrong is a deny, never a silent allow."""
+import json
+import os
+import sys
+
+os.umask(0o077)
+REPO = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+
+
+def deny(reason):
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                             "permissionDecisionReason": "signafAIde: " + reason}}))
+    sys.stdout.flush()
+
+
+provider = sys.argv[1] if len(sys.argv) > 1 else "unknown"
+try:
+    os.chdir("/")   # nothing below may depend on, or read from, the folder being worked on
+    sys.path.insert(0, REPO)
+    from mdh import guard
+    rc = guard.hook_main(provider)
+except BaseException as e:  # noqa: BLE001 - a broken check must stop the call, whatever broke
+    deny(f"the mdh check could not run ({type(e).__name__}: {e}); the call was not run")
+    rc = 0
+sys.exit(rc or 0)

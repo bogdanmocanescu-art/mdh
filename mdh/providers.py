@@ -9,11 +9,23 @@ import time
 
 from . import db, usage
 
+# Removed from every child process, so the CLIs can only use their subscription logins: anything that
+# would point them at an API key, another endpoint, or a cloud provider's credentials.
 STRIP_ENV = (
-    "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT",
-    "CLAUDE_CODE_SSE_PORT",
+    "CODEX_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+    "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_BEARER_TOKEN_BEDROCK",
+    "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
+    "CLOUDSDK_CONFIG", "CLOUD_ML_REGION", "ANTHROPIC_VERTEX_PROJECT_ID", "VERTEX_REGION_CLAUDE_3_5_HAIKU",
 )
+STRIP_SUFFIXES = ("_API_KEY", "_AUTH_TOKEN", "_BASE_URL")
+STRIP_PREFIXES = ("AZURE_", "ANTHROPIC_VERTEX_", "ANTHROPIC_BEDROCK_", "ANTHROPIC_FOUNDRY_", "VERTEX_REGION_")
+
+
+def stripped(name):
+    n = name.upper()
+    return n in STRIP_ENV or n.endswith(STRIP_SUFFIXES) or n.startswith(STRIP_PREFIXES)
 
 WORKDIR = os.path.join(db.DATA, "work")
 
@@ -23,7 +35,7 @@ class ProviderError(Exception):
 
 
 def _env():
-    env = {k: v for k, v in os.environ.items() if k not in STRIP_ENV}
+    env = {k: v for k, v in os.environ.items() if not stripped(k)}
     return env
 
 

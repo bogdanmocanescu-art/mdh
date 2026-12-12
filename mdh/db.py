@@ -115,8 +115,21 @@ SEED_SCENARIOS = [
 ]
 
 
+# Settings that decide which programs run: editable in config.json by hand only, never over the web API.
+LOCAL_ONLY_KEYS = ("claude_bin", "codex_bin")
+
+
+def ensure_data():
+    """data/ holds the access token, the index of your files and chats: only you can read it."""
+    os.makedirs(DATA, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(DATA, 0o700)
+    except OSError:
+        pass
+
+
 def connect():
-    os.makedirs(DATA, exist_ok=True)
+    ensure_data()
     con = sqlite3.connect(DB_PATH, timeout=60, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
@@ -152,7 +165,7 @@ def load_config():
 
 
 def save_config(cfg):
-    os.makedirs(DATA, exist_ok=True)
+    ensure_data()
     merged = dict(DEFAULT_CONFIG)
     merged.update({k: v for k, v in cfg.items() if k in DEFAULT_CONFIG})
     tmp = CONFIG_PATH + ".tmp"

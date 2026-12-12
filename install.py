@@ -4,6 +4,12 @@
   python3 install.py               venv + dependencies, the `mdh` launcher, systemd user units for the web app
   python3 install.py --no-systemd  skip the systemd units (the `mdh` chat does not need them)
   python3 install.py --uninstall   remove the launcher and the units (data/ and .venv are kept)
+  python3 install.py --force       also replace a launcher or unit file that this installer did not write
+
+The web app indexes Markdown files: within a few minutes of install the rescan timer starts a full scan of
+the folders in data/config.json "roots" (default "/", the whole disk, skipping /proc, /sys, /dev and
+pseudo filesystems), at low CPU and disk priority. To index less, change "roots" (in the web app's Index tab
+or in data/config.json) before or after installing; use --no-systemd to skip the web app and scans entirely.
 
 What it writes:
   <repo>/.venv                         Python environment with rich and signafaide (uv if found, else venv+pip)
@@ -26,6 +32,23 @@ BIN_DIR = os.path.join(HOME, ".local", "bin")
 LAUNCHER = os.path.join(BIN_DIR, "mdh")
 UNIT_DIR = os.path.join(HOME, ".config", "systemd", "user")
 UNITS = ("md-harness.service", "md-harness-rescan.service", "md-harness-rescan.timer")
+MARKER = "mdh-install-marker: written by MDH install.py; re-running it replaces this file"
+
+
+def ours(path):
+    """True if the file is absent or carries this installer's marker line."""
+    try:
+        with open(path, errors="replace") as f:
+            return MARKER in f.read()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def refuse(path):
+    sys.exit(f"{path} exists and was not written by this installer (no marker line). Not touching it.\n"
+             f"Move it away, or run python3 install.py --force to replace it.")
 
 
 def service_path():
@@ -46,9 +69,9 @@ def service_path():
 def units(py):
     q = shlex.quote
     return {
-        "md-harness.service": f"""[Unit]
+        "md-harness.service": f"""# {MARKER}
+[Unit]
 Description=MDH (Model Dual Harness) web app: file index, scenarios and subscription usage
-After=default.target
 
 [Service]
 WorkingDirectory={HERE}
@@ -63,7 +86,8 @@ Nice=5
 [Install]
 WantedBy=default.target
 """,
-        "md-harness-rescan.service": f"""[Unit]
+        "md-harness-rescan.service": f"""# {MARKER}
+[Unit]
 Description=MDH (Model Dual Harness) twice-daily rescan (09:00/21:00, catches up when missed or failed)
 Wants=md-harness.service
 After=md-harness.service
@@ -73,7 +97,8 @@ Type=oneshot
 ExecStart={q(py)} {q(os.path.join(HERE, "rescan.py"))}
 TimeoutStartSec=4h
 """,
-        "md-harness-rescan.timer": """[Unit]
+        "md-harness-rescan.timer": f"""# {MARKER}
+[Unit]
 Description=MDH (Model Dual Harness): check hourly and at login whether a rescan is due
 
 [Timer]
@@ -104,9 +129,11 @@ def make_venv():
     print(f"python environment: {VENV}")
 
 
-def write_launcher():
+def write_launcher(force=False):
     os.makedirs(BIN_DIR, exist_ok=True)
-    body = ("#!/bin/sh\n# MDH (Model Dual Harness) terminal chat. Written by install.py; re-run it after moving the repo.\n"
+    if not force and not ours(LAUNCHER):
+        refuse(LAUNCHER)
+    body = (f"#!/bin/sh\n# MDH (Model Dual Harness) terminal chat.\n# {MARKER}\n"
             f"exec {shlex.quote(VPY)} {shlex.quote(os.path.join(HERE, 'bin', 'mdh'))} \"$@\"\n")
     tmp = LAUNCHER + ".tmp"
     with open(tmp, "w") as f:
@@ -118,11 +145,14 @@ def write_launcher():
         print(f"note: {BIN_DIR} is not on your PATH; add it to run `mdh` from any folder")
 
 
-def write_units():
+def write_units(force=False):
     if not shutil.which("systemctl"):
         print("systemctl not found: skipped the web app units (start it by hand: .venv/bin/python -m mdh.server)")
         return
     os.makedirs(UNIT_DIR, exist_ok=True)
+    for name in UNITS:
+        if not force and not ours(os.path.join(UNIT_DIR, name)):
+            refuse(os.path.join(UNIT_DIR, name))
     for name, text in units(VPY).items():
         with open(os.path.join(UNIT_DIR, name), "w") as f:
             f.write(text)
@@ -130,7 +160,7 @@ def write_units():
     subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
     subprocess.run(["systemctl", "--user", "enable", "--now", "md-harness.service", "md-harness-rescan.timer"],
                    check=False)
-    print("web app: http://127.0.0.1:7788/ (restart after an update: systemctl --user restart md-harness.service)")
+    print("web app: open it with `mdh web` (restart after an update: systemctl --user restart md-harness.service)")
 
 
 def uninstall():
@@ -138,6 +168,9 @@ def uninstall():
         subprocess.run(["systemctl", "--user", "disable", "--now", "md-harness.service", "md-harness-rescan.timer"],
                        check=False)
     for path in [LAUNCHER] + [os.path.join(UNIT_DIR, n) for n in UNITS]:
+        if not ours(path):
+            print(f"kept {path}: it was not written by this installer")
+            continue
         try:
             os.remove(path)
             print(f"removed {path}")
@@ -155,8 +188,13 @@ if __name__ == "__main__":
     elif "--uninstall" in a:
         uninstall()
     else:
-        make_venv()
-        write_launcher()
+        force = "--force" in a
         if "--no-systemd" not in a:
-            write_units()
+            print("Note: the web app indexes Markdown files. A few minutes after install a full scan of the folders in\n"
+                  "data/config.json \"roots\" starts (default \"/\", the whole disk) at low priority. Change \"roots\" to\n"
+                  "index less, or install with --no-systemd for the chat only.\n")
+        make_venv()
+        write_launcher(force)
+        if "--no-systemd" not in a:
+            write_units(force)
         print("\nDone. Run `mdh` in any folder; `mdh --help` for options.")

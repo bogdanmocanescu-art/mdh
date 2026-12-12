@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.request
 
+os.umask(0o077)
 BASE = "http://127.0.0.1:" + os.environ.get("MDH_PORT", "7788")
 SLOTS = (9, 21)
 DATA = os.environ.get("MDH_DATA", os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))

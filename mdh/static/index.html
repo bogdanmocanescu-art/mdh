@@ -148,11 +148,36 @@ svg.spark{width:100%;height:60px;display:block}
 <dialog id="dlg"><div id="dlg-body"></div></dialog>
 
 <script>
-const TOKEN="__MDH_TOKEN__";
+/* The page never carries the access token. `mdh web` (or the app icon) opens it with a one-time login code
+   in the #fragment; the page trades it once for the token and keeps that in sessionStorage. */
+let tokenP=null;
+function notLoggedIn(){
+  document.body.innerHTML='<p style="padding:2em;font-family:sans-serif">Not logged in. Open MDH with <code>mdh web</code> or the MDH app icon: the window it opens logs in once.</p>';
+  throw new Error("not logged in");
+}
+function getToken(){
+  return tokenP||(tokenP=(async()=>{
+    let t=null;
+    try{t=sessionStorage.getItem("mdh-token")}catch(e){}
+    const m=location.hash.match(/login=([A-Za-z0-9_\-]+)/);
+    if(m){
+      history.replaceState(null,"",location.pathname+location.search);
+      if(!t){
+        const r=await fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:m[1]})});
+        const j=await r.json().catch(()=>({}));
+        if(r.ok&&j.token){t=j.token;try{sessionStorage.setItem("mdh-token",t)}catch(e){}}
+      }
+    }
+    if(!t) notLoggedIn();
+    return t;
+  })());
+}
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 async function api(path,body){
-  const r=await fetch(path,{method:body?"POST":"GET",headers:{"X-MDH-Token":TOKEN,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  const token=await getToken();
+  const r=await fetch(path,{method:body?"POST":"GET",headers:{"X-MDH-Token":token,"Content-Type":"application/json"},body:body?JSON.stringify(body):undefined});
+  if(r.status===401){try{sessionStorage.removeItem("mdh-token")}catch(e){} notLoggedIn();}
   const j=await r.json().catch(()=>({error:"bad response"}));
   if(!r.ok) throw new Error(j.error||r.status);
   return j;

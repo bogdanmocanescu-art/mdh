@@ -9,6 +9,7 @@ mdh's signafAIde PreToolUse hook. Codex keeps its config (no hooks there) and ge
 """
 import json
 import os
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -38,7 +39,12 @@ class TurnError(Exception):
 
 
 class Cancelled(Exception):
-    pass
+    """Ctrl-C. session: the native session id the CLI had reported before it was stopped, if any."""
+
+    def __init__(self, session=None, partial_text=""):
+        super().__init__("cancelled")
+        self.session = session
+        self.partial_text = partial_text
 
 
 # ---- settings / flags -------------------------------------------------------
@@ -59,6 +65,142 @@ def codex_hook_override():
     cmd = guard.hook_command("codex")
     return ('hooks.PreToolUse=[{matcher="*", hooks=[{type="command", command=%s, timeout=30}]}]'
             % json.dumps(cmd))
+
+
+TRUST_CACHE = os.path.join(db.DATA, "codex-hook-trust.json")
+
+
+def _toml_value(v):
+    if isinstance(v, dict):
+        return "{" + ", ".join(f"{json.dumps(str(k))}={_toml_value(x)}" for k, x in v.items()) + "}"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, (int, float)):
+        return str(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(_toml_value(x) for x in v) + "]"
+    return json.dumps(str(v))
+
+
+def codex_hook_trust(cfg):
+    """The `-c` entry that trusts mdh's hook, and only it: Codex skips hooks it has not trusted, and
+    --dangerously-bypass-hook-trust would also trust every other enabled hook (a trusted repo's own
+    .codex hooks too). Codex names a session-flag hook /<session-flags>/config.toml:pre_tool_use:0:0 and
+    hashes it; mdh asks Codex's app-server (hooks/list) for the hash once and keeps it in data/.
+    Your own trust entries (hooks.state in ~/.codex/config.toml) are kept in the same entry.
+    Returns None when the hash can't be had (the caller then falls back to the bypass flag and says so)."""
+    override = codex_hook_override()
+    exe = shutil.which(cfg.get("codex_bin", "codex")) or ""
+    stamp = f"{exe}:{os.path.getmtime(exe) if exe else 0}"
+    entry = None
+    try:
+        with open(TRUST_CACHE) as f:
+            c = json.load(f)
+        if c.get("override") == override and c.get("codex") == stamp:
+            entry = (c["key"], c["hash"])
+    except (OSError, ValueError, KeyError):
+        pass
+    if entry is None:
+        entry = _ask_codex_hook_hash(cfg, override)
+        if entry is None:
+            return None
+        fd = os.open(TRUST_CACHE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"override": override, "codex": stamp, "key": entry[0], "hash": entry[1]}, f)
+        os.replace(TRUST_CACHE + ".tmp", TRUST_CACHE)
+    state = dict((codex_config().get("hooks") or {}).get("state") or {})
+    state[entry[0]] = {**(state.get(entry[0]) or {}), "trusted_hash": entry[1]}
+    return "hooks.state=" + _toml_value(state)
+
+
+def _ask_codex_hook_hash(cfg, override, timeout=20):
+    work = os.path.join(db.DATA, "work")
+    os.makedirs(work, exist_ok=True)
+    try:
+        p = subprocess.Popen([cfg.get("codex_bin", "codex"), "app-server", "-c", override], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=work, env=_env())
+    except OSError:
+        return None
+    try:
+        for msg in ({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "mdh", "version": "1"}}},
+                    {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+                    {"jsonrpc": "2.0", "id": 2, "method": "hooks/list", "params": {"cwds": [work]}}):
+            p.stdin.write(json.dumps(msg) + "\n")
+        p.stdin.flush()
+        deadline = time.time() + timeout
+        import select
+        while time.time() < deadline:
+            r, _, _ = select.select([p.stdout], [], [], 1)
+            if not r:
+                continue
+            line = p.stdout.readline()
+            if not line:
+                break
+            try:
+                o = json.loads(line)
+            except ValueError:
+                continue
+            if o.get("id") == 2:
+                for d in (o.get("result") or {}).get("data") or []:
+                    for h in d.get("hooks") or []:
+                        if h.get("source") == "sessionFlags" and h.get("eventName") == "preToolUse" \
+                                and h.get("command") == guard.hook_command("codex"):
+                            return h["key"], h["currentHash"]
+                return None
+    except (OSError, ValueError):
+        return None
+    finally:
+        p.kill()
+        p.wait()
+    return None
+
+
+def codex_config():
+    """~/.codex/config.toml as a dict (read only). Python 3.10 has no tomllib: then only top-level
+    `key = "value"` lines are read."""
+    path = os.path.join(CODEX_HOME, "config.toml")
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+    except OSError:
+        return {}
+    try:
+        import tomllib
+        return tomllib.loads(raw.decode("utf-8", "replace"))
+    except ImportError:
+        pass
+    except ValueError:
+        return {}
+    out = {}
+    import re
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if line.strip().startswith("["):
+            break
+        m = re.match(r'\s*([A-Za-z0-9_\-]+)\s*=\s*"([^"]*)"', line)
+        if m:
+            out[m.group(1)] = m.group(2)
+    return out
+
+
+def codex_auth_warnings():
+    """Reasons Codex might not use the ChatGPT subscription login."""
+    cfg, out = codex_config(), []
+    mp = cfg.get("model_provider")
+    if mp and mp != "openai":
+        out.append(f"~/.codex/config.toml sets model_provider = \"{mp}\": Codex calls go to that provider, "
+                   f"not your ChatGPT subscription")
+    for k in ("preferred_auth_method", "forced_login_method"):
+        if str(cfg.get(k, "")).lower() in ("apikey", "api", "api_key"):
+            out.append(f"~/.codex/config.toml sets {k} = \"{cfg[k]}\": Codex may use an API key, not your "
+                       f"ChatGPT login")
+    try:
+        with open(os.path.join(CODEX_HOME, "auth.json")) as f:
+            mode = json.load(f).get("auth_mode")
+        if mode and mode != "chatgpt":
+            out.append(f"Codex is logged in with auth_mode \"{mode}\", not ChatGPT (run `codex login`)")
+    except (OSError, ValueError):
+        pass
+    return out
 
 
 def claude_mode_flags(mode):
@@ -90,12 +232,13 @@ def claude_cmd(cfg, session_id, started, mode, model="", effort="", mcp=False):
     return cmd
 
 
-def codex_cmd(cfg, thread_id, mode, cwd, model="", effort=""):
+def codex_cmd(cfg, thread_id, mode, cwd, model="", effort="", trust=None):
+    """trust: codex_hook_trust()'s entry; None falls back to --dangerously-bypass-hook-trust."""
     base = [cfg.get("codex_bin", "codex"), "exec"]
     if thread_id:
         base += ["resume", thread_id]
-    cmd = base + ["--json", "--skip-git-repo-check", "--dangerously-bypass-hook-trust",
-                  "-c", codex_hook_override()]
+    cmd = base + ["--json", "--skip-git-repo-check", "-c", codex_hook_override()]
+    cmd += ["-c", trust] if trust else ["--dangerously-bypass-hook-trust"]
     cmd += codex_mode_flags(mode, bool(thread_id))
     if not thread_id:
         cmd += ["-C", cwd]
@@ -108,12 +251,7 @@ def codex_cmd(cfg, thread_id, mode, cwd, model="", effort=""):
 
 def codex_default_model():
     """What codex will use with no -m: its own config's model (read only)."""
-    try:
-        import tomllib
-        with open(os.path.join(CODEX_HOME, "config.toml"), "rb") as f:
-            return str(tomllib.load(f).get("model") or "")
-    except (OSError, ValueError, ImportError):
-        return ""
+    return str(codex_config().get("model") or "")
 
 
 def codex_models():
@@ -183,7 +321,7 @@ def run(provider, cmd, prompt, cwd, guard_log, on_event):
         p.wait()
     except KeyboardInterrupt:
         kill(p)
-        raise Cancelled()
+        raise Cancelled(parser.session, parser.text)
     for entry in tail.new():
         on_event(("guard", entry))
     err_f.seek(0)

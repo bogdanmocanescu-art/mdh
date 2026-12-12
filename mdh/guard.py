@@ -82,7 +82,7 @@ def check_tool(provider, tool, tool_input):
     The decision and its checks are signed into the chain of agent mdh-<provider>."""
     s = sdk()
     if s is None:
-        return True, "signafaide not installed"
+        return False, "the signafaide package is not installed in mdh's Python, so the call can't be checked"
     args = tool_input if isinstance(tool_input, dict) else {"input": tool_input}
     fn = s.record(_stand_in, agent=f"mdh-{provider}", name=str(tool or "unknown"),
                   meta={"mdh": "pre-run check; the real tool runs after this record"})
@@ -152,23 +152,31 @@ def verify():
 
 def hook_main(provider):
     """PreToolUse hook for claude and codex: same input shape (tool_name, tool_input). Allow = no output
-    (the normal permission flow goes on); block = a deny with the reason, which the model and mdh see."""
+    (the normal permission flow goes on); block = a deny with the reason, which the model and mdh see.
+    Fails closed: unreadable input, a missing SDK or a check that raises all deny."""
+    raw = sys.stdin.read()
     try:
-        ev = json.load(sys.stdin)
-    except ValueError:
-        return 0
+        ev = json.loads(raw)
+        if not isinstance(ev, dict):
+            raise ValueError("not a JSON object")
+    except ValueError as e:
+        ev, ok, reason = {}, False, f"the hook input could not be read ({e}); call not run"
+    else:
+        try:
+            ok, reason = check_tool(provider, ev.get("tool_name") or "", ev.get("tool_input"))
+        except Exception as e:  # a broken check must not silently allow: say so and deny
+            ok, reason = False, f"signafAIde check failed to run ({type(e).__name__}: {e}); call not run"
     tool = ev.get("tool_name") or ""
-    try:
-        ok, reason = check_tool(provider, tool, ev.get("tool_input"))
-    except Exception as e:  # a broken check must not silently allow: say so and deny
-        ok, reason = False, f"signafAIde check failed to run ({type(e).__name__}: {e}); call not run"
     log = os.environ.get("MDH_GUARD_LOG")
     if log:
         from .events import summarize
+        from .redact import redact
         try:
-            with open(log, "a") as f:
+            fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a") as f:
                 f.write(json.dumps({"ts": time.time(), "provider": provider, "tool": tool,
-                                    "summary": summarize(tool, ev.get("tool_input")), "allowed": ok,
+                                    "tool_use_id": ev.get("tool_use_id"),
+                                    "summary": redact(summarize(tool, ev.get("tool_input"))), "allowed": ok,
                                     "reason": reason}) + "\n")
         except OSError:
             pass
@@ -179,16 +187,17 @@ def hook_main(provider):
     return 0
 
 
+ENTRY = os.path.join(db.BASE, "bin", "mdh-guard-hook")
+
+
 def hook_command(provider):
-    """The shell command the CLIs run for the hook: this package's Python, this package's code."""
+    """The shell command the CLIs run for the hook: this install's Python in isolated mode (-I: the hook's
+    cwd, the folder being worked on, is not on sys.path) running the entry script by absolute path."""
     import shlex
-    base = db.BASE
-    return f"PYTHONPATH={shlex.quote(base)} {shlex.quote(sys.executable)} -m mdh.guard hook {provider}"
+    return f"{shlex.quote(sys.executable)} -I {shlex.quote(ENTRY)} {provider}"
 
 
 if __name__ == "__main__":
-    if len(sys.argv) >= 3 and sys.argv[1] == "hook":
-        sys.exit(hook_main(sys.argv[2]))
     if len(sys.argv) >= 2 and sys.argv[1] == "verify":
         ok, text = verify()
         print(text)

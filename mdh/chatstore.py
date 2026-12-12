@@ -124,3 +124,49 @@ def list_chats(cwd=None, limit=30):
 def last_for(cwd):
     got = list_chats(cwd, limit=1)
     return got[0]["id"] if got else None
+
+
+def native_ids():
+    """The CLI session ids mdh chats use, so a conversation mdh started is not listed again as external."""
+    out = set()
+    if not os.path.isdir(CHATS):
+        return out
+    for n in os.listdir(CHATS):
+        if not n.endswith(".jsonl"):
+            continue
+        state, _ = load(n[:-6])
+        if state:
+            out.add(state["sessions"]["claude"]["id"])
+            if state["sessions"]["codex"].get("id"):
+                out.add(state["sessions"]["codex"]["id"])
+    return out
+
+
+def choices(cwd, limit=30):
+    """The resume list: mdh chats (any folder) plus Claude Code and Codex conversations of this folder,
+    newest first. Each: {source, id, cwd, mtime, first, ...}."""
+    from . import external
+    mine = [{**c, "source": "mdh"} for c in list_chats(None, limit)]
+    skip = native_ids()
+    ext = external.list_claude(cwd, skip) + external.list_codex(cwd, skip)
+    return sorted(mine + ext, key=lambda c: c["mtime"], reverse=True)[:limit]
+
+
+def import_external(item, mode):
+    """A new mdh chat that continues a Claude Code or Codex conversation: its id becomes that CLI's native
+    session, and its transcript becomes the chat's turns so far, which the other model gets as catch-up on
+    its first turn. The original session file is only read."""
+    from . import external
+    provider, sid, exs = external.import_session(item)
+    state = new_state(item["cwd"], mode)
+    if provider == "claude":
+        state["sessions"]["claude"] = {"id": sid, "started": True}
+    else:
+        state["sessions"]["codex"] = {"id": sid}
+    state["seen"][provider] = len(exs)
+    state["last_provider"] = provider
+    state["imported_from"] = {"source": provider, "id": sid}
+    save_state(state)
+    for ex in exs:
+        add_exchange(state, ex)
+    return state, exs

@@ -24,7 +24,10 @@ def resolve_files(con, scenario, run_input, cap):
     sel = json.loads(scenario["selector"] or "{}")
     limit = min(int(sel.get("limit") or 50), cap)
     if sel.get("paths"):
-        return [p for p in sel["paths"] if os.path.isfile(p)][:limit]
+        # only files in the index: a scenario can't be used to read anything else on the disk
+        return [p for p in sel["paths"] if isinstance(p, str)
+                and con.execute("SELECT 1 FROM files WHERE path=? AND missing=0", (p,)).fetchone()
+                and os.path.isfile(p)][:limit]
     q = sel.get("query") or ""
     any_term = False
     if not q and scenario["mode"] == "ask":
@@ -242,11 +245,36 @@ class Conflict(Exception):
     pass
 
 
+def checked_target(con, path):
+    """The file a web edit may write: an absolute, normalised path with no symlink in it, that is in the
+    index (not missing) and is a regular file. Raises PermissionError otherwise."""
+    if not isinstance(path, str) or not os.path.isabs(path) or os.path.normpath(path) != path:
+        raise PermissionError("not an absolute, normalised path")
+    if os.path.realpath(path) != path:
+        raise PermissionError("the path goes through a symlink")
+    if not con.execute("SELECT 1 FROM files WHERE path=? AND missing=0", (path,)).fetchone():
+        raise PermissionError("only indexed files can be written")
+    import stat as _stat
+    try:
+        if not _stat.S_ISREG(os.lstat(path).st_mode):
+            raise PermissionError("not a regular file")
+    except FileNotFoundError:
+        raise PermissionError("the file is gone")
+    return path
+
+
 def backup(path):
+    """Copy to data/backups/<time>/<absolute path>.bak, mode 0600; never outside the backups folder."""
+    if not os.path.isabs(path) or os.path.normpath(path) != path:
+        raise PermissionError("backup needs an absolute, normalised path")
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    dest = os.path.join(BACKUPS, stamp, path.lstrip("/")) + ".bak"
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    with open(path, "rb") as src, open(dest, "wb") as out:
+    root = os.path.realpath(BACKUPS)
+    dest = os.path.normpath(os.path.join(root, stamp, path.lstrip("/")) + ".bak")
+    if not dest.startswith(root + os.sep):
+        raise PermissionError("backup path escapes the backups folder")
+    os.makedirs(os.path.dirname(dest), mode=0o700, exist_ok=True)
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with open(path, "rb") as src, os.fdopen(fd, "wb") as out:
         out.write(src.read())
     return dest
 

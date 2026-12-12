@@ -45,4 +45,4 @@ def test_no_personal_paths_in_source():
 
 def test_guard_hook_command_points_at_this_repo():
     from mdh import guard
-    assert guard.hook_command("claude").startswith(f"PYTHONPATH={ROOT} ")
+    assert guard.hook_command("claude").endswith(f"-I {ROOT}/bin/mdh-guard-hook claude")

@@ -12,6 +12,9 @@ import difflib
 import os
 import subprocess
 import time
+from collections import OrderedDict
+
+from .redact import is_sensitive, redact
 
 SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "env", "__pycache__", ".cache", ".mypy_cache",
              ".pytest_cache", ".tox", ".next", "dist", "build", "target", ".gradle", ".idea", ".terraform",
@@ -63,8 +66,44 @@ def _stat(path):
         return None
 
 
-def snapshot(cwd, max_files=MAX_FILES, max_seconds=MAX_SECONDS):
-    root = git_root(cwd)
+class ContentCache(OrderedDict):
+    """Earlier copies of files (dir mode), least recently used dropped beyond max_bytes."""
+
+    def __init__(self, max_bytes=4_000_000):
+        super().__init__()
+        self.max_bytes = max_bytes
+        self.size = 0
+
+    def get(self, key, default=None):
+        if key in self:
+            self.move_to_end(key)
+            return OrderedDict.__getitem__(self, key)
+        return default
+
+    def __setitem__(self, key, value):
+        if key in self:
+            self.size -= len(OrderedDict.__getitem__(self, key))
+        OrderedDict.__setitem__(self, key, value)
+        self.move_to_end(key)
+        self.size += len(value)
+        while self.size > self.max_bytes and len(self) > 1:
+            _k, v = self.popitem(last=False)
+            self.size -= len(v)
+
+    def copy(self):
+        c = ContentCache(self.max_bytes)
+        for k, v in self.items():
+            c[k] = v
+        return c
+
+
+NO_ROOT = ""
+
+
+def snapshot(cwd, max_files=MAX_FILES, max_seconds=MAX_SECONDS, root=None):
+    """root: the git root if the caller already knows it (NO_ROOT for "not a repo"), saving a git call."""
+    if root is None:
+        root = git_root(cwd)
     if root:
         try:
             return _git_snapshot(root)
@@ -94,7 +133,7 @@ def _git_snapshot(root):
     for path in status:
         full = os.path.join(root, path)
         stat[path] = _stat(full)
-        if kept < KEEP_TOTAL and stat[path] and stat[path][1] <= TEXT_CAP:
+        if kept < KEEP_TOTAL and stat[path] and stat[path][1] <= TEXT_CAP and not is_sensitive(path):
             txt = read_text(full)
             if txt is not None:
                 content[path] = txt
@@ -173,26 +212,32 @@ def changed_paths(before, after):
 
 
 def _old_text(before, path, cache):
-    """The file's text before the turn, or None when no earlier copy is known."""
+    """The file's text before the turn, or None when no earlier copy is known (also on any git error: a
+    file that is not known is never reported as new). Files that are new in this turn never get here."""
     if path in before.get("content", {}):
         return before["content"][path]
     if before["kind"] == "git":
         if path in before["status"]:
             return None  # dirty but too big or binary: no copy kept
+        # clean before the turn, so it is in HEAD: check its size before reading it
         try:
+            size = int(_git(before["root"], "cat-file", "-s", f"HEAD:{path}").strip() or -1)
+            if size < 0 or size > TEXT_CAP:
+                return None
             raw = _git(before["root"], "show", f"HEAD:{path}")
-        except (RuntimeError, OSError, subprocess.TimeoutExpired):
-            return ""   # not in HEAD: new file
+        except (RuntimeError, OSError, ValueError, subprocess.TimeoutExpired):
+            return None
         if b"\0" in raw[:8192]:
             return None
-        return raw[:TEXT_CAP].decode("utf-8", "replace")
+        return raw.decode("utf-8", "replace")
     return cache.get(path) if cache is not None else None
 
 
 def unified(path, old, new, limit=PER_FILE):
+    """A unified diff, secrets masked before it is cut to the limit (so a cut never leaves half a secret)."""
     d = "".join(difflib.unified_diff((old or "").splitlines(True), (new or "").splitlines(True),
                                      fromfile=f"a/{path}", tofile=f"b/{path}", n=2))
-    return clip(d, limit, f"diff of {path} truncated; read the file")
+    return clip(redact(d), limit, f"diff of {path} truncated; read the file")
 
 
 def clip(text, limit, note):
@@ -207,6 +252,15 @@ def build(before, after, cache=None, per_file=PER_FILE, total=TOTAL):
     files, used, truncated = [], 0, False
     for path, how in changed_paths(before, after):
         full = os.path.join(after["root"], path)
+        if is_sensitive(path):
+            files.append({"path": path, "how": how, "diff": f"{how} (contents withheld: a credentials file)\n"})
+            continue
+        if used >= total:
+            # budget used up: list the file, read and diff nothing more
+            files.append({"path": path, "how": how,
+                          "diff": "(diff left out: the handoff's diff budget is used up; read the file)\n"})
+            truncated = True
+            continue
         new = "" if how == "deleted" else read_text(full)
         if new is None and how != "deleted":
             diff = "(binary or unreadable file)\n"
@@ -214,13 +268,15 @@ def build(before, after, cache=None, per_file=PER_FILE, total=TOTAL):
             old = "" if how == "added" else _old_text(before, path, cache)
             if old is None:
                 diff = (f"(no earlier copy of {path} was kept, so no diff; current start of the file:)\n"
-                        + clip(new or "", per_file // 2, "read the file"))
+                        + clip(redact(new or ""), per_file // 2, "read the file"))
             else:
                 diff = unified(path, old, new, per_file) or "(content unchanged; metadata only)\n"
         if used + len(diff) > total:
             diff = "(diff left out: the handoff's diff budget is used up; read the file)\n"
             truncated = True
-        used += len(diff)
+            used = total          # used up: later files are listed without being read
+        else:
+            used += len(diff)
         files.append({"path": path, "how": how, "diff": diff})
         if cache is not None and new is not None and len(new) <= TEXT_CAP:
             cache[path] = new

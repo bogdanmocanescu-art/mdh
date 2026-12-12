@@ -5,6 +5,7 @@ must be localhost, so other web pages open in the browser cannot drive it.
 """
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import db, runner, usage
+from . import db, runner, usage, webopen
 
 PORT = int(os.environ.get("MDH_PORT", "7788"))
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -24,11 +25,14 @@ _scan_lock = threading.Lock()
 
 
 def token():
-    if not os.path.exists(TOKEN_PATH):
-        os.makedirs(db.DATA, exist_ok=True)
-        with open(TOKEN_PATH, "w") as f:
-            f.write(secrets.token_urlsafe(24))
-        os.chmod(TOKEN_PATH, 0o600)
+    db.ensure_data()
+    try:
+        fd = os.open(TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(secrets.token_urlsafe(32))
+    except FileExistsError:
+        pass
+    os.chmod(TOKEN_PATH, 0o600)
     with open(TOKEN_PATH) as f:
         return f.read().strip()
 
@@ -114,9 +118,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {"error": "bad host"})
         if u.path in ("/", "/index.html"):
-            with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:
-                html = f.read().replace("__MDH_TOKEN__", TOKEN)
-            return self._send(200, html.encode(), "text/html; charset=utf-8")
+            # no token in the page: it logs in with the one-time code `mdh web` puts in the URL fragment
+            with open(os.path.join(STATIC, "index.html"), "rb") as f:
+                return self._send(200, f.read(), "text/html; charset=utf-8")
         if u.path == "/icon.svg":
             with open(os.path.join(STATIC, "icon.svg"), "rb") as f:
                 return self._send(200, f.read(), "image/svg+xml")
@@ -130,6 +134,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         u = urlparse(self.path)
+        if u.path == "/api/login" and self._host_ok():
+            try:
+                code = self._body().get("code")
+            except ValueError:
+                code = None
+            if webopen.take_code(code):
+                return self._send(200, {"token": TOKEN})
+            return self._send(401, {"error": "login code unknown, used or expired; run mdh web"})
         if not self._auth():
             return self._send(401, {"error": "no token"})
         try:
@@ -241,12 +253,15 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/scan/stop":
                 return self._send(200, {"stopped": stop_scan()})
             if path == "/api/config":
-                return self._send(200, db.save_config({**db.load_config(), **b}))
+                cur = db.load_config()
+                for k in db.LOCAL_ONLY_KEYS:
+                    if k in b and b[k] != cur.get(k):
+                        raise PermissionError(f"{k} can only be changed in {db.CONFIG_PATH}, not from the web app")
+                return self._send(200, db.save_config({**cur, **{k: v for k, v in b.items()
+                                                                 if k not in db.LOCAL_ONLY_KEYS}}))
             if path == "/api/file/save":
-                row = indexed(con, b["path"])
-                if not row:
-                    raise ValueError("only indexed files can be edited")
-                bak = runner.write_file(b["path"], b["content"], b.get("base_mtime"), b.get("base_size"))
+                target = runner.checked_target(con, b["path"])
+                bak = runner.write_file(target, b["content"], b.get("base_mtime"), b.get("base_size"))
                 return self._send(200, {"backup": bak})
             if path == "/api/file/meta":
                 if not indexed(con, b["path"]):
@@ -265,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
                 sel = b.get("selector") or {}
                 if isinstance(sel, str):
                     sel = json.loads(sel or "{}")
+                if not re.fullmatch(r"[A-Za-z0-9._:=,\- ]*", b.get("model", "") or ""):
+                    raise ValueError("model: letters, digits and . _ : = , - only")
                 vals = (b["name"].strip(), b.get("description", ""), b["mode"], b.get("provider", "auto"),
                         b.get("model", ""), json.dumps(sel), b["prompt"], time.time())
                 if b.get("id"):
@@ -301,7 +318,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError(f"already {it['decision']}")
                 if b.get("decision") == "approve":
                     content = b.get("content") if b.get("content") is not None else it["proposed"]
-                    bak = runner.write_file(it["path"], content, it["base_mtime"], it["base_size"])
+                    target = runner.checked_target(con, it["path"])
+                    bak = runner.write_file(target, content, it["base_mtime"], it["base_size"])
                     con.execute("UPDATE run_items SET decision='approved', error=? WHERE id=?",
                                 ("backup: " + bak, it["id"]))
                     con.commit()
@@ -319,6 +337,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     global TOKEN
+    os.umask(0o077)
     db.init()
     usage.start()
     TOKEN = token()

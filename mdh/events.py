@@ -6,6 +6,7 @@
   ("text", chunk)              assistant text as it arrives
   ("tool", name, input, id)    a tool call (shown as a one-liner)
   ("hook", name)               a hook the CLI ran (mdh only expects its own PreToolUse hook)
+  ("hook_result", name, outcome, exit_code, stderr)   how it ended (claude only)
   ("warning", message)
   ("limit", message)           the subscription refused for a usage limit
   ("result", ok, error_text)   the turn ended
@@ -77,6 +78,9 @@ class ClaudeParser:
                 out += [("session", self.session), ("model", self.model)]
             elif st == "hook_started":
                 out.append(("hook", ev.get("hook_name") or ev.get("hook_event") or "?"))
+            elif st == "hook_response":
+                out.append(("hook_result", ev.get("hook_name") or ev.get("hook_event") or "?",
+                            ev.get("outcome") or "", ev.get("exit_code"), (ev.get("stderr") or "")[:300]))
         elif t == "stream_event":
             e = ev.get("event") or {}
             et = e.get("type")
