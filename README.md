@@ -220,9 +220,17 @@ trusted in Codex has its project config, hooks included, ignored either way; tes
 
 ## signafAIde: checks before tool calls, and a signed record
 
-MDH embeds [signafAIde](https://pypi.org/project/signafaide/) (0.7, local-first mode: no account, no API key,
-nothing sent; any `SIGNAFAIDE_API_KEY` in your environment or a folder's `.env` is ignored by MDH). MDH will not
-start without the `signafaide` package.
+MDH embeds [signafAIde](https://pypi.org/project/signafaide/) (0.7). Its store is `data/signafaide`. MDH will
+not start without the `signafaide` package.
+
+- No key (the default): local-first mode, no account, nothing sent.
+- With a key: run `signafaide init` inside `data/signafaide` to create a sandbox; the key is saved in that
+  folder's `.env`. From then on the records are also sent to that sandbox (claim it to keep it), and the CLIs'
+  tools are protected: each call waits for the service's ruling before it runs, and does not run if no ruling
+  comes (the service can't be reached, the key is refused or the quota is used up). The console shows them as
+  protected by the checks file. Remove the key from that `.env` to go back to local only.
+- Only the store's `.env` counts: a `SIGNAFAIDE_API_KEY` in your environment or in a worked-on folder's `.env`
+  is ignored. MDH rewrites `data/signafaide/signafaide.checks.json` to match, so edits to it don't last.
 
 - Before a tool runs. Both CLIs call MDH's PreToolUse hook for every tool call they hand to hooks: Claude
   through MDH's settings file (matcher `*`), Codex through `-c hooks.PreToolUse=[...]` plus the trust entry
@@ -230,7 +238,7 @@ start without the `signafaide` package.
   folder being worked on (the hook's working folder) and `PYTHON*` variables never reach its import path, and a
   `json.py`, `signafaide.py` or `mdh/` there can't run inside it. It runs signafAIde's checks on the tool name
   and input through the SDK's public `record()` wrapper, with a checks file that sets the CLIs' tools to
-  enforce. A block (for example a token in a command's arguments) is a deny with signafAIde's reason: the tool
+  enforce (and to protected, when the store has a key). A block (for example a token in a command's arguments) is a deny with signafAIde's reason: the tool
   does not run, the model is told why, and MDH prints `✗ signafAIde blocked ...`. Each check is a signed
   decision record in the chain of agent `mdh-claude` or `mdh-codex`.
 - The hook fails closed where it can: unreadable input, a missing SDK, an import error or a check that raises
@@ -257,10 +265,11 @@ What this covers, as tested with claude 2.1.333 and codex-cli 0.171.0:
 - What blocks is signafAIde's local checks: secrets in a call's arguments (tested: a GitHub token in a shell
   command), and private addresses where its address check recognises them (a cloud metadata IP inside a curl
   command string was not blocked in testing). Hidden-instruction phrases in arguments are noted in the record,
-  not blocked. The checks that need a signafAIde account (rule sets, the shared list of known-bad tools) and the
-  tool-definition checks (the CLIs' tools are not shown to MDH) are not active.
-- Local only: the records are signed and chained on this machine. Co-signature and public timestamps need a
-  signafAIde witness, which MDH does not set up.
+  not blocked. The checks that need a signafAIde account (rule sets, the shared list of known-bad tools) are
+  active only with a key in the store. The tool-definition checks (the CLIs' tools are not shown to MDH) are
+  not active.
+- Without a key the records are signed and chained on this machine only. With one, each protected call also
+  gets the service's co-signed receipt and, later, a public timestamp.
 
 ## Limits
 

@@ -71,3 +71,38 @@ def test_hook_command_is_isolated():
     from mdh import guard
     cmd = guard.hook_command("claude")
     assert " -I " in cmd and cmd.endswith("mdh-guard-hook claude") and "PYTHONPATH" not in cmd
+
+
+def test_tools_protected_only_with_a_key_in_the_store(monkeypatch, tmp_path):
+    """The store's .env key (from `signafaide init` in the store) turns protection on; no key, no protection
+    (a protected tool without a key could never run). The checks file follows the key both ways."""
+    from mdh import guard
+    store = tmp_path / "store"
+    monkeypatch.setattr(guard, "STORE", str(store))
+    monkeypatch.setattr(guard, "SDK_HOME", str(store / ".signafaide"))
+    monkeypatch.setattr(guard, "CHECKS", str(store / "signafaide.checks.json"))
+
+    def protects():
+        tools = json.loads((store / "signafaide.checks.json").read_text())["tools"]
+        assert set(tools) == set(guard.ENFORCED_TOOLS)
+        return {t["protect"] for t in tools.values()}
+
+    guard.ensure_store()
+    assert protects() == {False}
+    (store / ".env").write_text("OTHER=1\nSIGNAFAIDE_API_KEY=sfa_test_" + "a" * 32 + "\n")
+    guard.ensure_store()
+    assert protects() == {True}
+    (store / ".env").write_text("OTHER=1\n")
+    guard.ensure_store()
+    assert protects() == {False}
+    assert not list(store.glob("*.tmp"))
+
+
+def test_a_key_outside_the_store_does_not_protect(monkeypatch, tmp_path):
+    from mdh import guard
+    store = tmp_path / "store"
+    monkeypatch.setattr(guard, "STORE", str(store))
+    monkeypatch.setenv("SIGNAFAIDE_API_KEY", "sfa_test_" + "b" * 32)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".env").write_text("SIGNAFAIDE_API_KEY=sfa_test_" + "c" * 32 + "\n")
+    assert guard.store_key() == ""

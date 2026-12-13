@@ -1,7 +1,10 @@
 """signafAIde inside mdh: a pre-run check of every tool call, and a signed record of every chat turn.
 
-Everything stays on this machine: the store is <data>/signafaide (the SDK's local-first mode, no account,
-no API key, nothing sent). The SDK's public API only: record() wraps a stand-in function named after the
+The store is <data>/signafaide. With no API key there it is the SDK's local-first mode: no account, nothing
+sent. After `signafaide init` in the store (a sandbox key saved in the store's .env), records are also sent to
+that sandbox and the CLIs' tools are protected: each call waits for the service's ruling and does not run
+without one. Only the store's .env counts: a key in the environment or in the worked-on folder is ignored.
+The SDK's public API only: record() wraps a stand-in function named after the
 tool, so the SDK runs its checks on the tool's input before the stand-in "runs"; a block raises
 SignafaideBlocked. note() writes the per-turn record; verify() checks the chains.
 
@@ -27,24 +30,53 @@ ENFORCED_TOOLS = [
     "shell", "exec_command", "local_shell", "apply_patch", "write_stdin", "unified_exec", "web_search",
 ]
 
-CHECKS_DOC = {
-    "format": "signafaide-checks/2",
-    "checks": {"secret": True, "address": True, "changed_tool": False, "fingerprint": True,
-               "hidden_instruction": True},
-    "tools": {t: {"protect": False, "mode": "enforce"} for t in ENFORCED_TOOLS},
-    "addresses": {"hosts": [], "cidrs": [], "resolve": False},
-    "rules": None,
-}
+
+def checks_doc(protect):
+    """MDH's checks file. protect=True (the store has a key) protects the listed tools: each call is ruled
+    on by the service before it runs, and is stopped when no ruling comes (fail closed). Without a key a
+    protected tool could never run, so the tools are then checked locally only."""
+    return {
+        "format": "signafaide-checks/2",
+        "checks": {"secret": True, "address": True, "changed_tool": False, "fingerprint": True,
+                   "hidden_instruction": True},
+        "tools": {t: {"protect": bool(protect), "mode": "enforce"} for t in ENFORCED_TOOLS},
+        "addresses": {"hosts": [], "cidrs": [], "resolve": False},
+        "rules": None,
+    }
+
 
 _SDK = None
 
 
+def store_key():
+    """The API key in the store's .env (written by `signafaide init` run in the store), or ''."""
+    try:
+        with open(os.path.join(STORE, ".env")) as f:
+            for line in f:
+                k, sep, v = line.strip().partition("=")
+                if sep and k.strip().removeprefix("export ").strip() == "SIGNAFAIDE_API_KEY":
+                    return v.strip().strip("'\"")
+    except OSError:
+        pass
+    return ""
+
+
 def ensure_store():
+    """Create the store and keep the checks file in step with it: rewritten (atomically, so hooks running
+    at once never read half a file) whenever it differs from checks_doc() for the store's key."""
     os.makedirs(SDK_HOME, exist_ok=True)
-    if not os.path.exists(CHECKS):
-        with open(CHECKS, "w") as f:
-            json.dump(CHECKS_DOC, f, indent=2)
-            f.write("\n")
+    want = json.dumps(checks_doc(bool(store_key())), indent=2) + "\n"
+    try:
+        with open(CHECKS) as f:
+            if f.read() == want:
+                return
+    except OSError:
+        pass
+    tmp = f"{CHECKS}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(want)
+    os.replace(tmp, CHECKS)
 
 
 def sdk():
@@ -53,8 +85,9 @@ def sdk():
     if _SDK is not None:
         return _SDK or None
     ensure_store()
-    # Local only: a key in the caller's environment or in a .env of the folder being worked on must not
-    # turn on sending. The SDK finds its project root and .env from the cwd, so it runs from the store.
+    # Only the store's own .env may turn on sending (a sandbox made by `signafaide init` in the store): a key
+    # in the caller's environment or in a .env of the folder being worked on must not. The SDK finds its
+    # project root and .env from the cwd, so it runs from the store.
     for k in ("SIGNAFAIDE_API_KEY", "SIGNAFAIDE_URL"):
         os.environ.pop(k, None)
     os.environ["SIGNAFAIDE_HOME"] = SDK_HOME
