@@ -23,7 +23,7 @@ class FakeCLI:
         self.script = script
         self.calls = []
 
-    def __call__(self, provider, cmd, prompt, cwd, guard_log, on_event):
+    def __call__(self, provider, cmd, prompt, cwd, guard_log, on_event, stop=None):
         self.calls.append({"provider": provider, "cmd": cmd, "prompt": prompt})
         action = self.script[provider].pop(0)
         return action(cwd, on_event)

@@ -75,7 +75,7 @@ def test_import_claude_conversation_then_codex_gets_catchup(homes, monkeypatch, 
 
     class P:
         text, session = "ok", "th-new"
-    monkeypatch.setattr(engines, "run", lambda p, cmd, prompt, *a: prompts.append((p, cmd, prompt)) or P())
+    monkeypatch.setattr(engines, "run", lambda p, cmd, prompt, *a, **k: prompts.append((p, cmd, prompt)) or P())
     monkeypatch.setattr(chatmod.usage, "record_call", lambda *a, **k: None)
     monkeypatch.setattr(chatmod.guard, "record_turn", lambda x: None)
     c.run_turn("continue", first="claude", reason="t")

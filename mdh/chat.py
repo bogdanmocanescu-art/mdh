@@ -42,14 +42,18 @@ def is_permission_denial(output):
     return any(k in o for k in PERMISSION_DENIALS)
 
 class Chat:
-    def __init__(self, state, exchanges, cfg, console, out=None):
+    def __init__(self, state, exchanges, cfg, console, out=None, live_status=True):
         self.state = state
         self.exchanges = exchanges
         self.cfg = cfg
         self.con = console
         self.out = out or sys.stdout
         self.md = render.MarkdownStream(console)
-        self.act = render.Activity(console)
+        self.act = render.Activity(console, use_live=live_status)
+        self.stop = engines.Stop()            # Esc / Ctrl-C in the input while a reply runs
+        self.group = render.ToolGroup()       # tool calls since the last reply text, shown as one line
+        self.tool_log = []                    # every tool call of the current (or last) reply, for /tools
+        self.expand_hint = "/tools to list"
         self.last_after = chatstore.load_snapshot(state["id"])
         self.cache = changes.ContentCache()   # dir mode: earlier copies of files seen changing
         self.learned_model = {"claude": "", "codex": ""}
@@ -93,7 +97,7 @@ class Chat:
                       for e in self.exchanges[-3:]]
             prompt = route.classifier_prompt(self.cfg.get("chat_routing_rules") or route.DEFAULT_RULES, last,
                                              recent, message)
-            text, _secs = engines.classify(self.cfg, prompt)
+            text, _secs = engines.classify(self.cfg, prompt, stop=self.stop)
             return route.parse_verdict(text)
         return route.decide(snap, order, self.state.get("forced"), last, classify)
 
@@ -116,7 +120,7 @@ class Chat:
             turn["header_done"] = False
             try:
                 parser = engines.run(p, cmd, full, self.cwd, turn["guard_log"],
-                                     lambda ev: self.on_event(p, ev, turn))
+                                     lambda ev: self.on_event(p, ev, turn), stop=self.stop)
             except TurnError as e:
                 self.end_line(turn)
                 self.note_session(p, e.session)
@@ -197,27 +201,49 @@ class Chat:
             return
         self.header(p, turn)
         if kind == "text":
+            self.close_group()
             self.md.feed(ev[1])
             self.act.set(detail="writing")
             turn["wrote"] = True
         elif kind == "tool":
-            self.end_line(turn)
+            self.md.flush()
             name, inp = ev[1], ev[2]
             from .events import summarize
-            self.con.print(render.tool_line(summarize(name, inp)), highlight=False)
-            self.act.set(detail="running " + summarize(name, inp)[:60])
-            turn["tools"].append({"provider": p, "tool": name, "summary": summarize(name, inp),
-                                  "id": ev[3] if len(ev) > 3 else None})
-            self._tool_hint(name, inp, turn, p, ev[3] if len(ev) > 3 else None)
+            summary = summarize(name, inp)
+            tid = ev[3] if len(ev) > 3 else None
+            self.tool_log.append({"summary": summary, "id": tid, "ok": None, "out": "", "edit": render.is_edit(name)})
+            if render.is_edit(name):
+                self.close_group()
+                self.con.print(render.tool_line(summary), highlight=False)
+                self.act.set(detail="editing " + summary.partition(": ")[2][:60])
+            else:
+                self.group.add(name, summary)
+                self.act.set(detail=f"{self.group.text()} · now {summary[:60]}")
+            turn["tools"].append({"provider": p, "tool": name, "summary": summary, "id": tid})
+            self._tool_hint(name, inp, turn, p, tid)
         elif kind == "tool_done":
-            self.con.print(render.result_line(ev[2], ev[3], render.width()), highlight=False)
+            ok, output = ev[2], ev[3]
+            item = next((t for t in reversed(self.tool_log) if ev[1] and t["id"] == ev[1]), None)
+            if item is None and self.tool_log and self.tool_log[-1]["ok"] is None and not ev[1]:
+                item = self.tool_log[-1]
+            if item is not None:
+                item["ok"], item["out"] = ok, (output or "")[:20000]
+            if item is not None and item["edit"]:
+                self.con.print(render.result_line(ok, output, render.width()), highlight=False)
+            elif not ok:
+                # a failed call is shown in full, above the group it belongs to
+                if item is not None:
+                    self.con.print(render.tool_line(item["summary"]), highlight=False)
+                    self.group.shown(item["summary"])
+                self.con.print(render.result_line(ok, output, render.width()), highlight=False)
             if p == "claude" and not ev[2] and is_permission_denial(ev[3]) and not turn.get("perm_hint"):
                 turn["perm_hint"] = True
                 self.warn("⚠ Claude Code wanted your approval for that, but mdh cannot show its prompt, so it was "
                           "denied (typing \"approve\" does not reach it). To allow it: add the rule to "
                           "permissions.allow in ~/.claude/settings.json (mdh uses that list from the next message), "
                           "or switch to /mode full.")
-            self.act.set(detail="working")
+            if not self.group.calls:
+                self.act.set(detail="working")
         elif kind == "thinking":
             self.act.set(detail="thinking")
         elif kind == "guard":
@@ -258,6 +284,20 @@ class Chat:
 
     def end_line(self, turn):
         self.md.flush()
+        self.close_group()
+
+    def close_group(self):
+        """Print the pending tool calls as one line ('Ran 6 commands, read 3 files')."""
+        if self.group.calls:
+            g, self.group = self.group, render.ToolGroup()
+            line = render.group_line(g, self.expand_hint)
+            if line is not None:
+                self.con.print(line, highlight=False)
+
+    def cancel(self):
+        """Stop the running reply (called from the input thread)."""
+        self.act.set(detail="stopping")
+        self.stop.trigger()
 
     # ---- a whole turn, with fallback ---------------------------------------------
     def new_turn(self, reason):
@@ -268,11 +308,15 @@ class Chat:
 
     def run_turn(self, message, first=None, reason="", save=True, kind="chat"):
         """Returns the answer text ('' on failure)."""
+        # the stop flag is cleared when the input starts the command (ui.Ui.dispatch), not here: a stop pressed
+        # while a command routes before its turn (/init) must still stop the turn
         self.act.start("routing" if first is None else first)
+        self.tool_log = []
         try:
             return self._run_turn(message, first, reason, save, kind)
         finally:
             self.md.flush()
+            self.close_group()
             self.act.stop()
 
     def _run_turn(self, message, first=None, reason="", save=True, kind="chat"):
@@ -282,7 +326,7 @@ class Chat:
             first, reason = self.route(message)
         turn = self.new_turn(reason)
         tried, note, used, parser, outcome, error = [], "", None, None, "error", ""
-        cancel_session = None
+        cancel_session, cancel_text = None, ""
         for i, p in enumerate(route.fallback_order(first)):
             if i > 0:
                 turn["reason"] = f"fallback after {tried[-1]['provider']} failed"
@@ -298,7 +342,7 @@ class Chat:
                 self.dim(f"· stopped; {p}'s process group was killed")
                 tried.append({"provider": p, "ok": False, "error": "cancelled", "session_kept": bool(c.session)})
                 used, outcome, error = p, "cancelled", "stopped by the user"
-                cancel_session = c.session
+                cancel_session, cancel_text = c.session, c.partial_text or ""
                 break
             except (TurnError, OSError) as e:
                 err = str(e) or type(e).__name__
@@ -312,7 +356,7 @@ class Chat:
                     note = handoff.failed_attempt(p, err, partial, getattr(e, "partial_text", ""))
                 else:
                     self.warn(f"both providers failed. {p}: {err[:300]}")
-        text = parser.text if parser else ""
+        text = parser.text if parser else cancel_text   # a stopped reply keeps what was shown of it
         if not save:
             self.save()
             return text if outcome == "ok" else ""
@@ -449,6 +493,18 @@ class Chat:
         fn = getattr(self, "cmd_" + name)
         r = fn(args)
         return r is not False
+
+    def cmd_tools(self, args):
+        if not self.tool_log:
+            self.dim("no tool calls in the last reply")
+            return
+        cols = render.width()
+        for t in self.tool_log:
+            self.con.print(render.tool_line(t["summary"]), highlight=False)
+            if t["ok"] is None:
+                self.dim("  ⎿ running" if self.act.running else "  ⎿ no result (stopped)")
+            else:
+                self.con.print(render.result_line(t["ok"], t["out"], cols), highlight=False)
 
     def cmd_help(self, args):
         self.con.print(commands.help_text(), markup=False, highlight=False)
@@ -825,11 +881,18 @@ def main(argv=None):
         state = chatstore.new_state(cwd, mode)
     else:
         state["mode"] = mode  # like Claude Code: bypass is opt-in on every start, also when resuming
-    chat = Chat(state, exs, cfg, con)
+    try:
+        from . import ui   # needs prompt_toolkit; a .venv from before it was added falls back to plain input
+    except ImportError:
+        ui = None
+    fancy = ui is not None and sys.stdin.isatty() and sys.stdout.isatty()
+    chat = Chat(state, exs, cfg, con, live_status=not fancy)
     if exs:
         chat.switch(state, exs)
     chat.save()
     con.print(f"[bold]{NAME}[/bold]  [dim]{chat.cwd} · mode {chat.state['mode']} · /help[/dim]")
+    if fancy:
+        return ui.Ui(chat, EXIT_WINDOW, is_exit_word).run()
     setup_readline()
     last_ctrl_c = 0.0
     while True:

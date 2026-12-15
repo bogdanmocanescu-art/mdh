@@ -22,6 +22,7 @@ TABLE = [
     ("compact", (), "/compact", "summarise the chat, start fresh sessions for both seeded with the summary",
      "summary turn, then new --session-id", "summary turn, then new thread"),
     ("status", (), "/status", "folder, mode, models, session ids, routing, short usage", "-", "-"),
+    ("tools", (), "/tools", "every tool call of the last reply, with its result (also ctrl-o)", "-", "-"),
     ("usage", (), "/usage", "limits and forecast per subscription", "-", "-"),
     ("resume", (), "/resume [id]", "pick a saved mdh chat, or a Claude Code or Codex conversation of this folder",
      "--resume <uuid>", "exec resume <id>"),

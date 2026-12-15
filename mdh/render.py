@@ -81,9 +81,14 @@ class MarkdownStream:
         self.printed = True
 
 
-def show_user(console, prompt, message, tty):
-    """Replace the echoed input with a shaded block holding the message."""
+def show_user(console, prompt, message, tty, erase=True):
+    """Replace the echoed input with a shaded block holding the message. erase=False when the input line
+    is already gone (the prompt_toolkit input clears itself)."""
     if not tty:
+        return
+    if not erase:
+        console.print(Padding(Text(message, style=USER_STYLE), (0, 1), style=USER_STYLE), width=width())
+        console.print()
         return
     cols = shutil.get_terminal_size((100, 24)).columns
     rows = 0
@@ -106,14 +111,24 @@ class Activity:
     """A spinner line under the output while a model works: who, what, how long. Lines printed
     through the console while it runs appear above it; it disappears when the turn ends."""
 
-    def __init__(self, console):
+    def __init__(self, console, use_live=True):
         from rich.spinner import Spinner
         self.con = console
+        self.use_live = use_live      # False when the prompt_toolkit input draws the status line itself
         self.live = None
+        self.running = False
         self.label = ""
         self.detail = ""
         self.t0 = 0.0
         self.spinner = Spinner("dots", style="cyan")
+
+    def status(self, stop_hint="ctrl-c to stop"):
+        """'claude  1m 20s  · working  · esc to stop' for the prompt_toolkit status line."""
+        import time
+        s = f"{self.label}  {_elapsed(time.time() - self.t0)}"
+        if self.detail:
+            s += f"  · {self.detail}"
+        return s + f"  · {stop_hint}"
 
     def __rich__(self):
         import time
@@ -128,10 +143,11 @@ class Activity:
         import time
         from rich.live import Live
         self.label, self.detail = label, detail
-        if self.live is not None:
+        if self.running:
             return
+        self.running = True
         self.t0 = time.time()
-        if not self.con.is_terminal:
+        if not self.use_live or not self.con.is_terminal:
             return
         self.live = Live(self, console=self.con, transient=True, refresh_per_second=8)
         self.live.start()
@@ -143,6 +159,7 @@ class Activity:
             self.detail = detail
 
     def stop(self):
+        self.running = False
         if self.live is not None:
             self.live.stop()
             self.live = None
@@ -165,3 +182,68 @@ def result_line(ok, output, cols):
 def tool_line(summary):
     name, sep, rest = summary.partition(": ")
     return Text.assemble(("⏺ ", "cyan"), (name, "bold"), ((" " + rest) if sep else "", ""))
+
+
+# ---- grouped tool calls -------------------------------------------------------------
+# Tool calls between two pieces of reply text are shown as one line ("Ran 6 commands, read 3 files"),
+# like Claude Code. File edits keep a line each; a failed call is shown in full. /tools (or ctrl-o) lists
+# every call of the last reply.
+
+EDIT_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch", "file_change"}
+CATEGORIES = [  # (key, tool names, singular, plural)
+    ("cmd", {"Bash", "shell", "exec_command", "local_shell", "PowerShell", "BashOutput"},
+     "ran 1 command", "ran {n} commands"),
+    ("read", {"Read", "NotebookRead", "view_image"}, "read 1 file", "read {n} files"),
+    ("search", {"Glob", "Grep", "LS", "ToolSearch"}, "searched 1 time", "searched {n} times"),
+    ("web", {"WebSearch", "web_search", "WebFetch"}, "1 web lookup", "{n} web lookups"),
+    ("agent", {"Agent", "Task"}, "1 agent", "{n} agents"),
+]
+OTHER = ("other", set(), "1 other tool", "{n} other tools")
+
+
+def is_edit(name):
+    return name in EDIT_TOOLS
+
+
+def category(name):
+    for c in CATEGORIES:
+        if name in c[1]:
+            return c[0]
+    return "other"
+
+
+class ToolGroup:
+    """Counts the tool calls of one run between reply text."""
+
+    def __init__(self):
+        self.calls = []   # summaries, in order
+        self.counts = {}
+        self.failed = set()   # summaries already printed in full (a failed call)
+
+    def shown(self, summary):
+        self.failed.add(summary)
+
+    def add(self, name, summary):
+        k = category(name)
+        self.counts[k] = self.counts.get(k, 0) + 1
+        self.calls.append(summary)
+
+    def __len__(self):
+        return len(self.calls)
+
+    def text(self):
+        parts = []
+        for key, _names, one, many in CATEGORIES + [OTHER]:
+            n = self.counts.get(key, 0)
+            if n:
+                parts.append(one if n == 1 else many.format(n=n))
+        out = ", ".join(parts)
+        return out[:1].upper() + out[1:]
+
+
+def group_line(group, hint):
+    """The line printed when a group closes: the call itself when there was only one, else the counts."""
+    if len(group) == 1:
+        # one call: its own line, unless it failed and was already printed in full
+        return None if group.calls[0] in group.failed else tool_line(group.calls[0])
+    return Text.assemble(("⏺ ", "cyan"), (group.text(), "bold"), (f"  ({hint})" if hint else "", "dim"))
