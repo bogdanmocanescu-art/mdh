@@ -10,9 +10,11 @@ SignafaideBlocked. note() writes the per-turn record; verify() checks the chains
 
 Run as a hook:  python -m mdh.guard hook <claude|codex>   (reads the hook JSON on stdin)
 """
+import contextlib
 import json
 import os
 import sys
+import threading
 import time
 
 from . import db
@@ -79,6 +81,23 @@ def ensure_store():
     os.replace(tmp, CHECKS)
 
 
+# The SDK finds its project root and .env from the current directory, so every SDK call runs from the store.
+# The directory is process-wide: one lock keeps two threads (a reply ending while /verify runs) from
+# switching it under each other.
+_CWD_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _in_store():
+    with _CWD_LOCK:
+        cwd = os.getcwd()
+        os.chdir(STORE)
+        try:
+            yield
+        finally:
+            os.chdir(cwd)
+
+
 def sdk():
     """Import the SDK set to the local store. Returns None when it is not installed."""
     global _SDK
@@ -93,16 +112,13 @@ def sdk():
     os.environ["SIGNAFAIDE_HOME"] = SDK_HOME
     os.environ["SIGNAFAIDE_CHECKS"] = CHECKS
     os.environ.setdefault("SIGNAFAIDE_EXIT_FLUSH_MS", "0")
-    cwd = os.getcwd()
     try:
-        os.chdir(STORE)
-        import signafaide
-        signafaide.init(home=SDK_HOME, quiet=True)
+        with _in_store():
+            import signafaide
+            signafaide.init(home=SDK_HOME, quiet=True)
         _SDK = signafaide
     except ImportError:
         _SDK = False
-    finally:
-        os.chdir(cwd)
     return _SDK or None
 
 
@@ -119,15 +135,12 @@ def check_tool(provider, tool, tool_input):
     args = tool_input if isinstance(tool_input, dict) else {"input": tool_input}
     fn = s.record(_stand_in, agent=f"mdh-{provider}", name=str(tool or "unknown"),
                   meta={"mdh": "pre-run check; the real tool runs after this record"})
-    cwd = os.getcwd()
     try:
-        os.chdir(STORE)
-        fn(**{str(k): v for k, v in args.items()})
+        with _in_store():
+            fn(**{str(k): v for k, v in args.items()})
         return True, ""
     except s.SignafaideBlocked as e:
         return False, str(e)
-    finally:
-        os.chdir(cwd)
 
 
 def record_after(provider, tool, tool_input, output=None):
@@ -150,15 +163,12 @@ def record_turn(content):
 
 
 def _note(s, name, content, agent):
-    cwd = os.getcwd()
     try:
-        os.chdir(STORE)
-        return s.note(name, json.loads(json.dumps(content, default=str)), agent=agent)
+        with _in_store():
+            return s.note(name, json.loads(json.dumps(content, default=str)), agent=agent)
     except Exception as e:  # a record that cannot be written must never break the chat
         print(f"signafaide: record not written: {e}", file=sys.stderr)
         return None
-    finally:
-        os.chdir(cwd)
 
 
 def _clip(v, n=4000):
@@ -172,13 +182,9 @@ def verify():
     s = sdk()
     if s is None:
         return False, "signafaide is not installed in this Python (run install.py)."
-    cwd = os.getcwd()
-    try:
-        os.chdir(STORE)
+    with _in_store():
         r = s.verify()
-        return bool(r.ok), str(r)
-    finally:
-        os.chdir(cwd)
+    return bool(r.ok), str(r)
 
 
 # ---- hook entry -------------------------------------------------------------

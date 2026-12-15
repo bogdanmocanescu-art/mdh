@@ -1,2 +1,3 @@
 rich>=13
 signafaide>=0.7.0,<0.8
+prompt_toolkit>=3.0.40,<4

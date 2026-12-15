@@ -42,7 +42,7 @@ filesystems) unless you change it, at low CPU and disk priority, for Markdown fi
 the web app's Index tab or in `data/config.json` to index less, or install with `--no-systemd` for the chat only.
 
 The installer derives every path from where you cloned the repo and from `$HOME`. It uses `uv` when it finds
-it, otherwise `venv` and `pip`. Dependencies: `rich` and `signafaide`. It writes `~/.local/bin/mdh` and the
+it, otherwise `venv` and `pip`. Dependencies: `rich`, `prompt_toolkit` and `signafaide`. It writes `~/.local/bin/mdh` and the
 three `md-harness*` systemd user units, each with a marker line; it replaces or removes only files that carry
 that marker, and refuses (saying which file) otherwise, unless you pass `--force`.
 
@@ -63,14 +63,21 @@ mdh verify                           # check the signafAIde records
 mdh web                              # open the web app, logged in
 ```
 
-Type a message and press Enter. A line ending in `\` continues on the next line. Ctrl-C stops the reply in
-progress (the CLI and everything it started are killed); Ctrl-D exits. Input history is kept in
-`data/chat_history`.
+Type a message and press Enter. A line ending in `\`, or Alt-Enter, continues on the next line. The input stays
+at the bottom of the screen while a reply runs, so you can keep typing: a message sent during a reply is queued
+(shown above the input as `↳ queued: ...`) and goes out when the reply ends, in order. `/help`, `/status`,
+`/usage` and `/tools` answer at once instead. Esc or Ctrl-C stops the reply in progress (the CLI and
+everything it started are killed) and puts any queued messages back into the input; Ctrl-D exits. Input
+history is kept in `data/chat_history.ptk`. When input is not a terminal (a pipe), mdh reads one line at a time
+and runs each reply before reading the next.
 
 Each reply starts with a line naming the model that answers, its model id, the mode and why it was chosen.
-Assistant text is shown as it arrives (Codex sends whole messages, not single tokens), each tool call as a dim
-one-liner (`· Bash: pytest -q`, `· Edit: src/app.py`), and after the reply one dim line lists the files that
-changed (`changed: app.py, README.md (+2 more)`).
+Assistant text is shown as it arrives (Codex sends whole messages, not single tokens). Tool calls between two
+pieces of text are shown as one line, like Claude Code (`⏺ Ran 6 commands, read 3 files, searched 2 times`);
+while they run, the status line above the input shows the count and the current call. File edits keep a line
+each (`⏺ Edit src/app.py`), and a failed call is shown in full with the start of its output. `/tools` or ctrl-o
+lists every tool call of the reply with its result. After the reply one dim line lists the files that changed
+(`changed: app.py, README.md (+2 more)`).
 
 ### Routing
 
@@ -168,6 +175,7 @@ in common and maps each to both:
 | `/clear (/new)` | start a fresh chat in this folder | new --session-id | new thread |
 | `/compact` | summarise the chat, start fresh sessions for both seeded with the summary | summary turn, then new --session-id | summary turn, then new thread |
 | `/status` | folder, mode, models, session ids, routing, short usage | - | - |
+| `/tools` | every tool call of the last reply, with its result (also ctrl-o) | - | - |
 | `/usage` | limits and forecast per subscription | - | - |
 | `/resume [id]` | pick a saved mdh chat, or a Claude Code or Codex conversation of this folder | `--resume <uuid>` | `exec resume <id>` |
 | `/init` | write AGENTS.md for the folder, and CLAUDE.md = @AGENTS.md | routed turn | routed turn |

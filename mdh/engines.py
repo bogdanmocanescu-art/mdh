@@ -326,13 +326,51 @@ def child_env(guard_log):
     return env
 
 
-def run(provider, cmd, prompt, cwd, guard_log, on_event):
+class Stop:
+    """Stops a running turn from another thread (the chat input's Esc / Ctrl-C while a reply runs)."""
+
+    def __init__(self):
+        self.flag = threading.Event()
+        self._lock = threading.Lock()
+        self._proc = None
+
+    def is_set(self):
+        return self.flag.is_set()
+
+    def reset(self):
+        self.flag.clear()
+
+    def attach(self, p):
+        with self._lock:
+            self._proc = p
+            stopped = self.flag.is_set()
+        if stopped:
+            kill(p)
+
+    def detach(self):
+        with self._lock:
+            self._proc = None
+
+    def trigger(self):
+        self.flag.set()
+        with self._lock:
+            p = self._proc
+        if p is not None:
+            threading.Thread(target=kill, args=(p,), daemon=True).start()
+
+
+def run(provider, cmd, prompt, cwd, guard_log, on_event, stop=None):
     """Run one turn. on_event(event) gets the parsed events (see events.py) plus ("guard", entry) for
-    each signafAIde check. Returns the parser. Raises TurnError or Cancelled."""
+    each signafAIde check. Returns the parser. Raises TurnError or Cancelled (Ctrl-C, or stop.trigger()
+    from another thread)."""
     parser = ClaudeParser() if provider == "claude" else CodexParser()
+    if stop is not None and stop.is_set():
+        raise Cancelled(None, "")
     err_f = tempfile.TemporaryFile(mode="w+")
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err_f, cwd=cwd,
                          env=child_env(guard_log), text=True, bufsize=1, start_new_session=True)
+    if stop is not None:
+        stop.attach(p)
 
     def feed():
         try:
@@ -357,6 +395,12 @@ def run(provider, cmd, prompt, cwd, guard_log, on_event):
         p.wait()
     except KeyboardInterrupt:
         kill(p)
+        raise Cancelled(parser.session, parser.text)
+    finally:
+        if stop is not None:
+            stop.detach()
+    if stop is not None and stop.is_set():
+        err_f.close()
         raise Cancelled(parser.session, parser.text)
     for entry in tail.new():
         on_event(("guard", entry))
@@ -422,19 +466,36 @@ class GuardTail:
 
 # ---- one-shot helper calls ---------------------------------------------------
 
-def classify(cfg, prompt, timeout=60):
-    """A cheap routing call: haiku, no tools, no settings, no session. Returns the reply text."""
+def classify(cfg, prompt, timeout=60, stop=None):
+    """A cheap routing call: haiku, no tools, no settings, no session. Returns the reply text.
+    stop: an Esc / Ctrl-C during routing kills the call at once and raises Cancelled."""
     work = os.path.join(db.DATA, "work")
     os.makedirs(work, exist_ok=True)
     cmd = [cfg.get("claude_bin", "claude"), "-p", "--model", cfg.get("chat_classifier_model", "haiku"),
            "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence",
            "--output-format", "json"]
     t0 = time.time()
-    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=work, env=_env())
+    if stop is not None and stop.is_set():
+        raise Cancelled()
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         cwd=work, env=_env(), start_new_session=True)
+    if stop is not None:
+        stop.attach(p)
     try:
-        data = json.loads(r.stdout)
+        out, err = p.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill(p)
+        p.communicate()
+        raise RuntimeError(f"classifier timed out after {timeout}s")
+    finally:
+        if stop is not None:
+            stop.detach()
+    if stop is not None and stop.is_set():
+        raise Cancelled()
+    try:
+        data = json.loads(out)
     except ValueError:
-        raise RuntimeError(f"classifier exit {r.returncode}: {(r.stderr or r.stdout).strip()[-200:]}")
-    if r.returncode != 0 or data.get("is_error"):
+        raise RuntimeError(f"classifier exit {p.returncode}: {(err or out).strip()[-200:]}")
+    if p.returncode != 0 or data.get("is_error"):
         raise RuntimeError(f"classifier: {str(data.get('result'))[:200]}")
     return str(data.get("result") or ""), time.time() - t0

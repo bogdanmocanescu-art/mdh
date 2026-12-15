@@ -194,6 +194,8 @@ class CodexParser:
                 inp = {"changes": it.get("changes") or []}
                 self.tools.append(("file_change", inp))
                 out.append(("tool", "file_change", inp, iid))
+                # codex reports a file change only once it is applied: its result comes with it
+                out.append(("tool_done", iid, it.get("status") != "failed", ""))
             elif it_type == "mcp_tool_call" and t == "item.completed" and iid in self._seen_items:
                 out.append(("tool_done", iid, it.get("status") != "failed", ""))
             elif it_type == "mcp_tool_call" and iid not in self._seen_items:
@@ -202,11 +204,15 @@ class CodexParser:
                 inp = it.get("arguments") if isinstance(it.get("arguments"), dict) else {"arguments": it.get("arguments")}
                 self.tools.append((name, inp))
                 out.append(("tool", name, inp, iid))
+            elif it_type == "web_search" and t == "item.completed" and iid in self._seen_items:
+                out.append(("tool_done", iid, it.get("status") != "failed", ""))
             elif it_type == "web_search" and iid not in self._seen_items:
                 self._seen_items.add(iid)
                 inp = {"query": it.get("query") or ""}
                 self.tools.append(("web_search", inp))
                 out.append(("tool", "web_search", inp, iid))
+                if t == "item.completed":
+                    out.append(("tool_done", iid, it.get("status") != "failed", ""))
             elif it_type == "error" and t == "item.completed":
                 msg = it.get("message") or ""
                 if self.TRUST_NOISE not in msg:
